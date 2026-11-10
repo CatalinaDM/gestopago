@@ -30,13 +30,14 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final AutorizacionTransaccionService autorizacionTransaccionService;
+    private final com.proyecto.servicios.service.EmailService emailService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthServiceImpl(
             UsuarioRepository usuarioRepository,
             PasswordEncoder passwordEncoder,
             JwtUtil jwtUtil) {
-        this(usuarioRepository, passwordEncoder, jwtUtil, null);
+        this(usuarioRepository, passwordEncoder, jwtUtil, null, null);
     }
 
     @Autowired
@@ -44,11 +45,13 @@ public class AuthServiceImpl implements AuthService {
             UsuarioRepository usuarioRepository,
             PasswordEncoder passwordEncoder,
             JwtUtil jwtUtil,
-            AutorizacionTransaccionService autorizacionTransaccionService) {
+            AutorizacionTransaccionService autorizacionTransaccionService,
+            com.proyecto.servicios.service.EmailService emailService) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.autorizacionTransaccionService = autorizacionTransaccionService;
+        this.emailService = emailService;
     }
 
     @Override
@@ -119,14 +122,19 @@ public class AuthServiceImpl implements AuthService {
             usuario.setOtp2faIntentos(0);
             usuarioRepository.save(usuario);
 
-            log.info("Código OTP 2FA generado exitosamente para {} (Válido 5 minutos)", usuario.getCorreo());
+            // Enviar código OTP por correo electrónico
+            if (emailService != null) {
+                emailService.enviarCodigo2fa(usuario.getCorreo(), otp);
+            }
+
+            log.info("Código OTP 2FA generado y enviado exitosamente para {} (Válido 5 minutos)", usuario.getCorreo());
 
             return LoginResponse.builder()
                     .requiere2fa(true)
                     .correo(usuario.getCorreo())
                     .plataformaActiva(usuario.getPlataformaActiva())
-                    .demoOtp(otp)
-                    .mensaje("Código de verificación 2FA generado. Ingrésalo para completar el acceso.")
+                    .demoOtp(null)
+                    .mensaje("Código de verificación 2FA enviado a tu correo registrado. Ingrésalo para completar el acceso.")
                     .build();
         }
 
