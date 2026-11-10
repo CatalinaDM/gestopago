@@ -8,6 +8,8 @@ import com.proyecto.servicios.model.catalogo.CategoriaCatalogoResponse;
 import com.proyecto.servicios.model.catalogo.ProductoFormularioResponse;
 import com.proyecto.servicios.model.catalogo.ProductosPorServicioRequest;
 import com.proyecto.servicios.model.catalogo.ServicioCatalogoResponse;
+import com.proyecto.servicios.model.catalogo.ServicioLogoRequest;
+import com.proyecto.servicios.model.catalogo.ServicioLogoResponse;
 import com.proyecto.servicios.model.catalogo.ServiciosPorCategoriaRequest;
 import com.proyecto.servicios.model.gestopago.GestoPagoProductoResponse;
 import com.proyecto.servicios.service.CatalogoConsultaService;
@@ -85,5 +87,18 @@ public class CatalogoController {
         return ResponseEntity.ok(catalogoConsultaService.obtenerProductosPorServicio(
                 request.getDatos().getIdServicio()
         ));
+    }
+
+    @PostMapping("/servicio-logo")
+    @Operation(
+            summary = "Consultar logo oficial de un servicio GestoPago (Base64)",
+            description = "Descarga y retorna el logo PNG oficial de GestoPago para el idServicio especificado en formato DataURI/Base64 para renderizado instantáneo (Cero PathVariables)."
+    )
+    public ResponseEntity<ServicioLogoResponse> obtenerLogoServicio(
+            @Valid @RequestBody GenericRequest<ServicioLogoRequest> request) {
+        if (request == null || request.getDatos() == null || request.getDatos().getIdServicio() == null) {
+            throw new ValidacionException("VALIDACION-001", "El idServicio dentro de 'datos' es obligatorio");
+        }
+        return ResponseEntity.ok(catalogoConsultaService.obtenerLogoServicio(request.getDatos().getIdServicio()));
     }
 }

@@ -29,10 +29,17 @@ public class JwtUtil {
     }
 
     public String generarToken(String correo, Integer usuarioId, Integer clienteId, Integer rol) {
+        return generarToken(correo, usuarioId, clienteId, rol, null);
+    }
+
+    public String generarToken(String correo, Integer usuarioId, Integer clienteId, Integer rol, String sessionId) {
         Map<String, Object> claims = new HashMap<>();
         claims.put("usuarioId", usuarioId);
         claims.put("clienteId", clienteId);
         claims.put("rol", rol);
+        if (sessionId != null) {
+            claims.put("sessionId", sessionId);
+        }
 
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + expirationMs);
@@ -84,5 +91,10 @@ public class JwtUtil {
     public Integer obtenerRol(String token) {
         Object rol = obtenerClaims(token).get("rol");
         return rol != null ? ((Number) rol).intValue() : 2;
+    }
+
+    public String obtenerSessionId(String token) {
+        Object sessionId = obtenerClaims(token).get("sessionId");
+        return sessionId != null ? sessionId.toString() : null;
     }
 }

@@ -19,4 +19,23 @@ public class LoginRequest {
 
     @NotBlank(message = "La contraseña es obligatoria")
     private String password;
+
+    public LoginRequest(String correo, String password) {
+        this.correo = correo;
+        this.password = password;
+        this.plataforma = null;
+        this.forzarCierreSesion = false;
+    }
+
+    /**
+     * Plataforma desde la que se origina el acceso: "WEB" o "MOVIL".
+     */
+    @Builder.Default
+    private String plataforma = "WEB";
+
+    /**
+     * Si es true, finaliza la sesión activa previa en la otra plataforma y permite el acceso.
+     */
+    @Builder.Default
+    private Boolean forzarCierreSesion = false;
 }

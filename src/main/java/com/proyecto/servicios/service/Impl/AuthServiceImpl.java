@@ -4,8 +4,11 @@ import com.proyecto.servicios.entity.usuario.Usuario;
 import com.proyecto.servicios.exception.CredencialesInvalidasException;
 import com.proyecto.servicios.exception.UsuarioInactivoException;
 import com.proyecto.servicios.exception.UsuarioNoEncontradoException;
+import com.proyecto.servicios.exception.ValidacionException;
+import com.proyecto.servicios.model.auth.EstadoSesionResponse;
 import com.proyecto.servicios.model.auth.LoginRequest;
 import com.proyecto.servicios.model.auth.LoginResponse;
+import com.proyecto.servicios.model.auth.Verificar2faRequest;
 import com.proyecto.servicios.repositorys.usuario.UsuarioRepository;
 import com.proyecto.servicios.security.JwtUtil;
 import com.proyecto.servicios.service.AuthService;
@@ -15,6 +18,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+import java.util.UUID;
+
 @Service
 @Slf4j
 public class AuthServiceImpl implements AuthService {
@@ -23,6 +30,7 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final AutorizacionTransaccionService autorizacionTransaccionService;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthServiceImpl(
             UsuarioRepository usuarioRepository,
@@ -75,7 +83,7 @@ public class AuthServiceImpl implements AuthService {
             throw new CredencialesInvalidasException();
         }
 
-        // Resetear contador de intentos tras autenticación exitosa
+        // Resetear contador de intentos tras contraseña correcta
         if (usuario.getIntentosFallidos() != null && usuario.getIntentosFallidos() > 0) {
             usuario.setIntentosFallidos(0);
             usuarioRepository.save(usuario);
@@ -86,11 +94,53 @@ public class AuthServiceImpl implements AuthService {
             autorizacionTransaccionService.asegurarNipAlIniciarSesion(usuario, request.getPassword());
         }
 
+        String plataforma = request.getPlataforma() != null ? request.getPlataforma().toUpperCase() : null;
+
+        // Si se especificó plataforma (Web o Móvil), aplicar control de sesión única y flujo 2FA
+        if (plataforma != null && !plataforma.isBlank()) {
+            // Verificar si ya existe una sesión activa en otra plataforma y no se ha forzado el cierre
+            if (usuario.getSesionActivaId() != null && usuario.getPlataformaActiva() != null
+                    && !usuario.getPlataformaActiva().equalsIgnoreCase(plataforma)
+                    && !Boolean.TRUE.equals(request.getForzarCierreSesion())) {
+                log.info("Detectada sesión activa existente en {} para usuario: {}", usuario.getPlataformaActiva(), usuario.getCorreo());
+                return LoginResponse.builder()
+                        .requiereConfirmacionCierre(true)
+                        .plataformaActiva(usuario.getPlataformaActiva())
+                        .correo(usuario.getCorreo())
+                        .mensaje("Existe una sesión activa en la plataforma " + usuario.getPlataformaActiva() +
+                                ". ¿Deseas finalizar la sesión anterior para ingresar aquí?")
+                        .build();
+            }
+
+            // Generar código OTP de 6 dígitos para 2FA
+            String otp = String.format("%06d", secureRandom.nextInt(1000000));
+            usuario.setOtp2faHash(passwordEncoder.encode(otp));
+            usuario.setOtp2faExpiracion(LocalDateTime.now().plusMinutes(5));
+            usuario.setOtp2faIntentos(0);
+            usuarioRepository.save(usuario);
+
+            log.info("Código OTP 2FA generado exitosamente para {} (Válido 5 minutos)", usuario.getCorreo());
+
+            return LoginResponse.builder()
+                    .requiere2fa(true)
+                    .correo(usuario.getCorreo())
+                    .plataformaActiva(usuario.getPlataformaActiva())
+                    .demoOtp(otp)
+                    .mensaje("Código de verificación 2FA generado. Ingrésalo para completar el acceso.")
+                    .build();
+        }
+
+        // Modo legacy / compatibilidad directa (sin 2FA cuando plataforma es null)
         Integer clienteId = usuario.getCliente() != null ? usuario.getCliente().getId() : null;
         Integer rol = usuario.getRol() != null ? usuario.getRol() : 2;
-        String token = jwtUtil.generarToken(usuario.getCorreo(), usuario.getId(), clienteId, rol);
+        String nuevaSesionId = UUID.randomUUID().toString();
+        usuario.setSesionActivaId(nuevaSesionId);
+        usuario.setPlataformaActiva("WEB");
+        usuario.setFechaSesionActiva(LocalDateTime.now());
+        usuarioRepository.save(usuario);
 
-        log.info("Autenticación exitosa para usuario ID: {} (Rol: {})", usuario.getId(), rol == 1 ? "ADMIN" : "CLIENTE");
+        String token = jwtUtil.generarToken(usuario.getCorreo(), usuario.getId(), clienteId, rol, nuevaSesionId);
+        log.info("Autenticación exitosa directa para usuario ID: {} (Rol: {})", usuario.getId(), rol == 1 ? "ADMIN" : "CLIENTE");
 
         return LoginResponse.builder()
                 .token(token)
@@ -99,6 +149,104 @@ public class AuthServiceImpl implements AuthService {
                 .clienteId(clienteId)
                 .correo(usuario.getCorreo())
                 .rol(rol)
+                .requiere2fa(false)
                 .build();
+    }
+
+    @Override
+    public LoginResponse verificar2fa(Verificar2faRequest request) {
+        log.info("Iniciando verificación de 2FA para: {}", request.getCorreo());
+
+        Usuario usuario = usuarioRepository.findByCorreo(request.getCorreo())
+                .orElseThrow(() -> new UsuarioNoEncontradoException(request.getCorreo()));
+
+        if (Boolean.FALSE.equals(usuario.getActivo())) {
+            throw new UsuarioInactivoException(request.getCorreo());
+        }
+
+        if (usuario.getOtp2faHash() == null || usuario.getOtp2faExpiracion() == null) {
+            throw new ValidacionException("2FA-001", "No hay un código 2FA pendiente o ya fue utilizado. Por favor, inicie sesión nuevamente.");
+        }
+
+        if (LocalDateTime.now().isAfter(usuario.getOtp2faExpiracion())) {
+            usuario.setOtp2faHash(null);
+            usuario.setOtp2faExpiracion(null);
+            usuarioRepository.save(usuario);
+            throw new ValidacionException("2FA-002", "El código 2FA ha expirado. Por favor, inicie sesión nuevamente para generar uno nuevo.");
+        }
+
+        if (!passwordEncoder.matches(request.getCodigoOtp(), usuario.getOtp2faHash())) {
+            int intentos = (usuario.getOtp2faIntentos() != null ? usuario.getOtp2faIntentos() : 0) + 1;
+            usuario.setOtp2faIntentos(intentos);
+            if (intentos >= 3) {
+                usuario.setOtp2faHash(null);
+                usuario.setOtp2faExpiracion(null);
+                usuarioRepository.save(usuario);
+                throw new ValidacionException("2FA-003", "Ha superado el límite de 3 intentos para el código 2FA. Por favor, inicie sesión nuevamente.");
+            }
+            usuarioRepository.save(usuario);
+            throw new ValidacionException("2FA-004", "Código 2FA incorrecto. Intento " + intentos + " de 3.");
+        }
+
+        // OTP validado correctamente: limpiar datos 2FA
+        usuario.setOtp2faHash(null);
+        usuario.setOtp2faExpiracion(null);
+        usuario.setOtp2faIntentos(0);
+
+        // Registrar nueva sesión única invalidando cualquier sesión anterior
+        String nuevaSesionId = UUID.randomUUID().toString();
+        usuario.setSesionActivaId(nuevaSesionId);
+        usuario.setPlataformaActiva(request.getPlataforma() != null ? request.getPlataforma().toUpperCase() : "WEB");
+        usuario.setFechaSesionActiva(LocalDateTime.now());
+        usuarioRepository.save(usuario);
+
+        Integer clienteId = usuario.getCliente() != null ? usuario.getCliente().getId() : null;
+        Integer rol = usuario.getRol() != null ? usuario.getRol() : 2;
+        String token = jwtUtil.generarToken(usuario.getCorreo(), usuario.getId(), clienteId, rol, nuevaSesionId);
+
+        log.info("2FA exitoso para usuario ID {} en plataforma {}. Nueva sesión: {}",
+                usuario.getId(), usuario.getPlataformaActiva(), nuevaSesionId);
+
+        return LoginResponse.builder()
+                .token(token)
+                .tokenType("Bearer")
+                .usuarioId(usuario.getId())
+                .clienteId(clienteId)
+                .correo(usuario.getCorreo())
+                .rol(rol)
+                .requiere2fa(false)
+                .plataformaActiva(usuario.getPlataformaActiva())
+                .mensaje("Autenticación y 2FA completados exitosamente")
+                .build();
+    }
+
+    @Override
+    public void cerrarSesion(Integer usuarioId) {
+        if (usuarioId != null) {
+            usuarioRepository.findById(usuarioId).ifPresent(u -> {
+                u.setSesionActivaId(null);
+                u.setPlataformaActiva(null);
+                usuarioRepository.save(u);
+                log.info("Sesión cerrada en servidor para usuario ID: {}", usuarioId);
+            });
+        }
+    }
+
+    @Override
+    public EstadoSesionResponse obtenerEstadoSesion(Integer usuarioId, String sessionId) {
+        if (usuarioId == null) {
+            return EstadoSesionResponse.builder().sesionActiva(false).build();
+        }
+        return usuarioRepository.findById(usuarioId)
+                .map(u -> {
+                    boolean activa = u.getSesionActivaId() != null && u.getSesionActivaId().equals(sessionId);
+                    return EstadoSesionResponse.builder()
+                            .sesionActiva(activa)
+                            .plataformaActiva(u.getPlataformaActiva())
+                            .usuarioId(u.getId())
+                            .correo(u.getCorreo())
+                            .build();
+                })
+                .orElse(EstadoSesionResponse.builder().sesionActiva(false).build());
     }
 }

@@ -2,7 +2,10 @@ package com.proyecto.servicios.controller;
 
 import com.proyecto.servicios.model.GenericRequest;
 import com.proyecto.servicios.model.pago.AutorizacionNipResponse;
+import com.proyecto.servicios.model.pago.CompraHistorialResponse;
 import com.proyecto.servicios.model.pago.ComprobantePagoResponse;
+import com.proyecto.servicios.model.pago.DetalleCompraRequest;
+import com.proyecto.servicios.model.pago.HistorialComprasRequest;
 import com.proyecto.servicios.model.pago.RealizarPagoRequest;
 import com.proyecto.servicios.model.pago.SolicitarNipTransaccionRequest;
 import com.proyecto.servicios.service.PagoServicioService;
@@ -16,6 +19,8 @@ import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/pagos")
@@ -50,6 +55,28 @@ public class PagoController {
             @Parameter(hidden = true) @RequestAttribute(value = "usuarioId", required = false) Integer usuarioId,
             @Parameter(hidden = true) @RequestAttribute(value = "clienteId", required = false) Integer clienteId) {
         return ResponseEntity.ok(pagoServicioService.realizarPago(request, usuarioId, clienteId));
+    }
+
+    @PostMapping("/historial")
+    @Operation(
+            summary = "Consultar historial de compras exitosas del usuario autenticado",
+            description = "Devuelve únicamente las operaciones de compra confirmadas como exitosas asociadas a las cuentas del usuario autenticado (Cero PathVariables)."
+    )
+    public ResponseEntity<List<CompraHistorialResponse>> consultarHistorial(
+            @RequestBody(required = false) GenericRequest<HistorialComprasRequest> request,
+            @Parameter(hidden = true) @RequestAttribute(value = "clienteId", required = false) Integer clienteId) {
+        return ResponseEntity.ok(pagoServicioService.consultarHistorialComprasExitosas(clienteId, request));
+    }
+
+    @PostMapping("/historial/detalle")
+    @Operation(
+            summary = "Consultar el detalle de una compra exitosa",
+            description = "Devuelve el desglose completo de una compra confirmada recibiendo idTransaccion o upc dentro del cuerpo de la petición (Cero PathVariables, anti-IDOR)."
+    )
+    public ResponseEntity<CompraHistorialResponse> consultarDetalle(
+            @Valid @RequestBody GenericRequest<DetalleCompraRequest> request,
+            @Parameter(hidden = true) @RequestAttribute(value = "clienteId", required = false) Integer clienteId) {
+        return ResponseEntity.ok(pagoServicioService.consultarDetalleCompra(clienteId, request));
     }
 }
 

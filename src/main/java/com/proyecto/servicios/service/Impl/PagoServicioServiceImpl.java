@@ -20,7 +20,10 @@ import com.proyecto.servicios.model.gestopago.GestoPagoSendTxPayload;
 import com.proyecto.servicios.model.gestopago.GestoPagoSendTxXmlResponse;
 import com.proyecto.servicios.model.pago.AutorizacionNipResponse;
 import com.proyecto.servicios.model.pago.CalculoOperacionPago;
+import com.proyecto.servicios.model.pago.CompraHistorialResponse;
 import com.proyecto.servicios.model.pago.ComprobantePagoResponse;
+import com.proyecto.servicios.model.pago.DetalleCompraRequest;
+import com.proyecto.servicios.model.pago.HistorialComprasRequest;
 import com.proyecto.servicios.model.pago.RealizarPagoRequest;
 import com.proyecto.servicios.model.pago.SolicitarNipTransaccionRequest;
 import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
@@ -310,6 +313,81 @@ public class PagoServicioServiceImpl implements PagoServicioService {
             intentos++;
         } while (intentos < 25 && transaccionPagoRepository.existsByUpc(candidato));
         return candidato;
+    }
+
+    @Override
+    public java.util.List<CompraHistorialResponse> consultarHistorialComprasExitosas(
+            Integer clienteId,
+            GenericRequest<HistorialComprasRequest> request) {
+        if (clienteId == null) {
+            throw new AccesoDenegadoException("No se identificó el cliente autenticado para consultar compras");
+        }
+
+        java.util.List<TransaccionPago> exitosas = transaccionPagoRepository
+                .findByCuentaClienteIdAndEstadoOrderByFechaCreacionDesc(clienteId, com.proyecto.servicios.enums.EstadoTransaccion.EXITOSA);
+
+        return exitosas.stream()
+                .map(this::toCompraHistorialResponse)
+                .toList();
+    }
+
+    @Override
+    public CompraHistorialResponse consultarDetalleCompra(
+            Integer clienteId,
+            GenericRequest<DetalleCompraRequest> request) {
+        if (clienteId == null) {
+            throw new AccesoDenegadoException("No se identificó el cliente autenticado");
+        }
+        if (request == null || request.getDatos() == null) {
+            throw new ValidacionException("VALIDACION-001", "El cuerpo de la petición con 'datos' es requerido");
+        }
+
+        DetalleCompraRequest datos = request.getDatos();
+        TransaccionPago tx;
+        if (datos.getIdTransaccion() != null) {
+            tx = transaccionPagoRepository.findByIdAndCuentaClienteId(datos.getIdTransaccion(), clienteId)
+                    .orElseThrow(() -> new ValidacionException("PAGO-404", "No se encontró la compra especificada"));
+        } else if (datos.getUpc() != null && !datos.getUpc().isBlank()) {
+            tx = transaccionPagoRepository.findByUpcAndCuentaClienteId(datos.getUpc().trim(), clienteId)
+                    .orElseThrow(() -> new ValidacionException("PAGO-404", "No se encontró la compra con el UPC especificado"));
+        } else {
+            throw new ValidacionException("VALIDACION-001", "Debe proporcionar idTransaccion o upc dentro de 'datos'");
+        }
+
+        return toCompraHistorialResponse(tx);
+    }
+
+    private CompraHistorialResponse toCompraHistorialResponse(TransaccionPago tx) {
+        String nombreProd = "Producto #" + tx.getIdProducto();
+        String nombreServ = "Servicio #" + tx.getIdServicio();
+        try {
+            GestoPagoProducto prod = catalogoConsultaService.obtenerProductoSoportadoPorId(tx.getIdProducto());
+            if (prod != null) {
+                if (prod.getProducto() != null) nombreProd = prod.getProducto();
+                if (prod.getServicio() != null) nombreServ = prod.getServicio();
+            }
+        } catch (Exception ignored) {
+        }
+
+        return CompraHistorialResponse.builder()
+                .id(tx.getId())
+                .fechaHora(tx.getFechaCreacion())
+                .idProducto(tx.getIdProducto())
+                .idServicio(tx.getIdServicio())
+                .nombreProducto(nombreProd)
+                .nombreServicio(nombreServ)
+                .monto(tx.getMonto())
+                .comision(tx.getComision())
+                .totalCobrado(tx.getTotalCobrado())
+                .upc(tx.getUpc())
+                .referencia(tx.getReferenciaEnviada())
+                .telefono(tx.getTelefonoEnviado())
+                .numAutorizacion(tx.getNumAutorizacion())
+                .folio(tx.getFolio())
+                .pin(tx.getPinProducto())
+                .leyenda(tx.getLeyenda())
+                .estado(tx.getEstado() != null ? tx.getEstado().name() : null)
+                .build();
     }
 }
 

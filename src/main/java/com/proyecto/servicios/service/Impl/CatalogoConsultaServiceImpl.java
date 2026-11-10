@@ -36,6 +36,20 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
     private final CatalogoService catalogoService;
     private final CatalogoClasificadorComponent clasificadorComponent;
 
+    @Autowired(required = false)
+    private com.proyecto.servicios.client.GestoPagoProductClient gestoPagoProductClient;
+
+    @Autowired(required = false)
+    private com.proyecto.servicios.service.GestoPagoTokenService gestoPagoTokenService;
+
+    @org.springframework.beans.factory.annotation.Value("${gestopago.tx.api-key:}")
+    private String apiKey;
+
+    @org.springframework.beans.factory.annotation.Value("${gestopago.product.url:https://gestopago.portalventas.net}")
+    private String productBaseUrl;
+
+    private final java.util.concurrent.ConcurrentHashMap<Integer, com.proyecto.servicios.model.catalogo.ServicioLogoResponse> logosCache = new java.util.concurrent.ConcurrentHashMap<>();
+
     public CatalogoConsultaServiceImpl(
             CatalogoCacheService catalogoCacheService,
             GestoPagoProductoRepository productoRepository,
@@ -210,5 +224,51 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
                 .filter(p -> Objects.equals(p.getIdServicio(), idServicio))
                 .filter(p -> Objects.equals(p.getTipoFront(), 4))
                 .findFirst();
+    }
+
+    @Override
+    public com.proyecto.servicios.model.catalogo.ServicioLogoResponse obtenerLogoServicio(Integer idServicio) {
+        if (idServicio == null) {
+            throw new com.proyecto.servicios.exception.ValidacionException("VALIDACION-001", "El idServicio es obligatorio");
+        }
+
+        if (logosCache.containsKey(idServicio)) {
+            return logosCache.get(idServicio);
+        }
+
+        byte[] imagenBytes = null;
+        if (gestoPagoProductClient != null && gestoPagoTokenService != null) {
+            try {
+                String token = gestoPagoTokenService.obtenerTokenValido();
+                String authHeader = "Bearer " + token;
+                String base = productBaseUrl != null && !productBaseUrl.isBlank() ? productBaseUrl.trim() : "https://gestopago.portalventas.net";
+                java.net.URI uri = java.net.URI.create(base + "/sistema/images/gestopago/servicios/" + idServicio + ".png");
+                imagenBytes = gestoPagoProductClient.getServiceLogo(uri, authHeader, apiKey != null && !apiKey.isBlank() ? apiKey : null);
+            } catch (Exception e) {
+                log.warn("No fue posible descargar logo oficial para idServicio={}: {}", idServicio, e.getMessage());
+            }
+        }
+
+        com.proyecto.servicios.model.catalogo.ServicioLogoResponse response;
+        if (imagenBytes != null && imagenBytes.length > 0) {
+            String b64 = java.util.Base64.getEncoder().encodeToString(imagenBytes);
+            response = com.proyecto.servicios.model.catalogo.ServicioLogoResponse.builder()
+                    .idServicio(idServicio)
+                    .formato("png")
+                    .imagenBase64(b64)
+                    .dataUri("data:image/png;base64," + b64)
+                    .build();
+        } else {
+            // Fallback: Logo transparente o placeholder estilizado
+            response = com.proyecto.servicios.model.catalogo.ServicioLogoResponse.builder()
+                    .idServicio(idServicio)
+                    .formato("png")
+                    .imagenBase64("")
+                    .dataUri("")
+                    .build();
+        }
+
+        logosCache.put(idServicio, response);
+        return response;
     }
 }
