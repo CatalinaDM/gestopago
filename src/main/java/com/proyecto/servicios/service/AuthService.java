@@ -11,6 +11,8 @@ public interface AuthService {
 
     LoginResponse verificar2fa(Verificar2faRequest request);
 
+    LoginResponse reenviar2fa(String correo, String plataforma);
+
     void cerrarSesion(Integer usuarioId);
 
     EstadoSesionResponse obtenerEstadoSesion(Integer usuarioId, String sessionId);

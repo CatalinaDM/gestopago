@@ -118,7 +118,7 @@ public class AuthServiceImpl implements AuthService {
             // Generar código OTP de 6 dígitos para 2FA
             String otp = String.format("%06d", secureRandom.nextInt(1000000));
             usuario.setOtp2faHash(passwordEncoder.encode(otp));
-            usuario.setOtp2faExpiracion(LocalDateTime.now().plusMinutes(5));
+            usuario.setOtp2faExpiracion(LocalDateTime.now().plusSeconds(90));
             usuario.setOtp2faIntentos(0);
             usuarioRepository.save(usuario);
 
@@ -127,7 +127,7 @@ public class AuthServiceImpl implements AuthService {
                 emailService.enviarCodigo2fa(usuario.getCorreo(), otp);
             }
 
-            log.info("Código OTP 2FA generado y enviado exitosamente para {} (Válido 5 minutos)", usuario.getCorreo());
+            log.info("Código OTP 2FA generado y enviado exitosamente para {} (Válido 1 minuto y medio)", usuario.getCorreo());
 
             return LoginResponse.builder()
                     .requiere2fa(true)
@@ -225,6 +225,38 @@ public class AuthServiceImpl implements AuthService {
                 .requiere2fa(false)
                 .plataformaActiva(usuario.getPlataformaActiva())
                 .mensaje("Autenticación y 2FA completados exitosamente")
+                .build();
+    }
+
+    @Override
+    public LoginResponse reenviar2fa(String correo, String plataforma) {
+        log.info("Reenviando código 2FA para usuario: {}", correo);
+
+        Usuario usuario = usuarioRepository.findByCorreo(correo)
+                .orElseThrow(() -> new UsuarioNoEncontradoException(correo));
+
+        if (Boolean.FALSE.equals(usuario.getActivo())) {
+            throw new UsuarioInactivoException(correo);
+        }
+
+        String otp = String.format("%06d", secureRandom.nextInt(1000000));
+        usuario.setOtp2faHash(passwordEncoder.encode(otp));
+        usuario.setOtp2faExpiracion(LocalDateTime.now().plusSeconds(90));
+        usuario.setOtp2faIntentos(0);
+        usuarioRepository.save(usuario);
+
+        if (emailService != null) {
+            emailService.enviarCodigo2fa(usuario.getCorreo(), otp);
+        }
+
+        log.info("Nuevo código OTP 2FA reenviado exitosamente para {} (Válido 1 minuto y medio)", usuario.getCorreo());
+
+        return LoginResponse.builder()
+                .requiere2fa(true)
+                .correo(usuario.getCorreo())
+                .plataformaActiva(plataforma != null ? plataforma.toUpperCase() : usuario.getPlataformaActiva())
+                .demoOtp(null)
+                .mensaje("Nuevo código de verificación 2FA enviado a tu correo. Validez: 1 minuto y medio.")
                 .build();
     }
 

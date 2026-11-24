@@ -47,6 +47,20 @@ public class AuthController {
         return ResponseEntity.ok(authService.verificar2fa(request));
     }
 
+    @PostMapping("/reenviar-2fa")
+    @Operation(
+            summary = "Reenviar código 2FA al correo",
+            description = "Genera un nuevo código OTP de 6 dígitos con validez de 5 minutos y lo envía al correo del usuario."
+    )
+    public ResponseEntity<LoginResponse> reenviar2fa(@RequestBody Map<String, String> request) {
+        String correo = request != null ? request.get("correo") : null;
+        String plataforma = request != null ? request.get("plataforma") : null;
+        if (correo == null || correo.isBlank()) {
+            throw new com.proyecto.servicios.exception.ValidacionException("2FA-002", "El correo es obligatorio para reenviar el código");
+        }
+        return ResponseEntity.ok(authService.reenviar2fa(correo.trim(), plataforma));
+    }
+
     @PostMapping("/logout")
     @Operation(
             summary = "Cerrar sesión activa",

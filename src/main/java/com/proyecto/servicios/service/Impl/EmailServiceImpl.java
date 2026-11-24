@@ -30,7 +30,7 @@ public class EmailServiceImpl implements EmailService {
                 "--------------------------------------------------------------------------------\n" +
                 "Hola,\n\n" +
                 "Tu código de verificación de 6 dígitos para acceder a GestoPago es: {}\n\n" +
-                "Este código es de uso único y tiene una validez de 5 minutos.\n" +
+                "Este código es de uso único y tiene una validez de 1 minuto y medio.\n" +
                 "Si no solicitaste este código, por favor ignora este mensaje.\n" +
                 "================================================================================",
                 correoDestino, codigoOtp);
@@ -40,7 +40,7 @@ public class EmailServiceImpl implements EmailService {
                 SimpleMailMessage message = new SimpleMailMessage();
                 message.setTo(correoDestino);
                 message.setSubject("Tu código de verificación GestoPago");
-                message.setText("Tu código de verificación de 6 dígitos es: " + codigoOtp + "\n\nVálido durante 5 minutos.");
+                message.setText("Tu código de verificación de 6 dígitos es: " + codigoOtp + "\n\nVálido durante 1 minuto y medio.");
                 sender.send(message);
                 log.info("Correo electrónico enviado con éxito a {}", correoDestino);
             } catch (Exception e) {
@@ -49,3 +49,4 @@ public class EmailServiceImpl implements EmailService {
         });
     }
 }
+

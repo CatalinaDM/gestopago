@@ -18,21 +18,21 @@ public class ClienteRegistroRequest {
 
     @NotBlank(message = "El nombre es obligatorio")
     @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s'-]+$", message = "El nombre solo debe contener letras, acentos, diéresis, guiones o apóstrofes")
-    @Size(min = 2, max = 50, message = "El nombre debe tener entre 2 y 50 caracteres")
+    @Size(min = 2, max = 36, message = "El nombre debe tener entre 2 y 36 caracteres")
     private String nombre;
 
     @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s'-]*$", message = "El segundo nombre solo debe contener letras, acentos, diéresis, guiones o apóstrofes")
-    @Size(max = 50, message = "El segundo nombre no debe exceder 50 caracteres")
+    @Size(max = 36, message = "El segundo nombre debe tener máximo 36 caracteres")
     private String segundoNombre;
 
     @NotBlank(message = "El apellido paterno es obligatorio")
     @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s'-]+$", message = "El apellido paterno solo debe contener letras, acentos, diéresis, guiones o apóstrofes")
-    @Size(min = 2, max = 50, message = "El apellido paterno debe tener entre 2 y 50 caracteres")
+    @Size(min = 3, max = 25, message = "El apellido paterno debe tener entre 3 y 25 caracteres")
     private String apellidoPaterno;
 
     @NotBlank(message = "El apellido materno es obligatorio")
     @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s'-]+$", message = "El apellido materno solo debe contener letras, acentos, diéresis, guiones o apóstrofes")
-    @Size(min = 2, max = 50, message = "El apellido materno debe tener entre 2 y 50 caracteres")
+    @Size(min = 3, max = 25, message = "El apellido materno debe tener entre 3 y 25 caracteres")
     private String apellidoMaterno;
 
     @NotNull(message = "La fecha de nacimiento es obligatoria")
