@@ -64,12 +64,17 @@ public class AuthServiceImpl implements AuthService {
                     return new UsuarioNoEncontradoException(request.getCorreo());
                 });
 
+        if (usuario.getCliente() != null && Boolean.FALSE.equals(usuario.getCliente().getActivo())) {
+            log.warn("AUTH-002: Intento de inicio de sesión de cliente dado de baja: {}", request.getCorreo());
+            throw new UsuarioInactivoException("AUTH-002", "Tu cuenta se encuentra desactivada. Favor de ponerse en contacto con el administrador para solicitar su reactivación.");
+        }
+
         if (Boolean.FALSE.equals(usuario.getActivo())) {
             log.warn("AUTH-002: Intento de inicio de sesión de usuario inactivo o bloqueado: {}", request.getCorreo());
             if (usuario.getIntentosFallidos() != null && usuario.getIntentosFallidos() >= 3) {
-                throw new UsuarioInactivoException("AUTH-002", "Acceso bloqueado por exceder el límite de intentos fallidos permitidos. Por favor, contacte al administrador para reactivar su cuenta.");
+                throw new UsuarioInactivoException("AUTH-002", "Tu cuenta ha sido bloqueada por exceder el límite de 3 intentos fallidos de acceso. Favor de ponerse en contacto con el administrador para desbloquearla.");
             }
-            throw new UsuarioInactivoException(request.getCorreo());
+            throw new UsuarioInactivoException("AUTH-002", "Tu cuenta se encuentra desactivada o suspendida. Favor de ponerse en contacto con el administrador.");
         }
 
         if (!passwordEncoder.matches(request.getPassword(), usuario.getPassword())) {
@@ -79,11 +84,13 @@ public class AuthServiceImpl implements AuthService {
                 usuario.setActivo(false);
                 usuarioRepository.save(usuario);
                 log.warn("AUTH-002: Usuario bloqueado por alcanzar 3 intentos fallidos de login: {}", request.getCorreo());
-                throw new UsuarioInactivoException("AUTH-002", "Acceso bloqueado: ha excedido el límite de 3 intentos fallidos de contraseña. Por favor, contacte al administrador para desbloquear su cuenta.");
+                throw new UsuarioInactivoException("AUTH-002", "Cuenta bloqueada: has excedido el límite de 3 intentos fallidos de contraseña. Favor de ponerse en contacto con el administrador para desbloquear tu cuenta.");
             }
             usuarioRepository.save(usuario);
+            int restantes = 3 - intentos;
             log.warn("AUTH-003: Contraseña incorrecta para el usuario: {} (Intento {}/3)", request.getCorreo(), intentos);
-            throw new CredencialesInvalidasException();
+            throw new CredencialesInvalidasException(
+                    "Contraseña incorrecta. Te " + (restantes == 1 ? "queda 1 intento" : "quedan " + restantes + " intentos") + " antes de que tu cuenta sea bloqueada.");
         }
 
         // Resetear contador de intentos tras contraseña correcta
@@ -92,10 +99,7 @@ public class AuthServiceImpl implements AuthService {
             usuarioRepository.save(usuario);
         }
 
-        // Generar NIP transaccional automáticamente si el usuario aún no tiene uno registrado
-        if (autorizacionTransaccionService != null) {
-            autorizacionTransaccionService.asegurarNipAlIniciarSesion(usuario, request.getPassword());
-        }
+        // El NIP transaccional es definido por el propio usuario (no se autogenera al iniciar sesión)
 
         String plataforma = request.getPlataforma() != null ? request.getPlataforma().toUpperCase() : null;
 
@@ -167,6 +171,10 @@ public class AuthServiceImpl implements AuthService {
 
         Usuario usuario = usuarioRepository.findByCorreo(request.getCorreo())
                 .orElseThrow(() -> new UsuarioNoEncontradoException(request.getCorreo()));
+
+        if (usuario.getCliente() != null && Boolean.FALSE.equals(usuario.getCliente().getActivo())) {
+            throw new UsuarioInactivoException("AUTH-002", "Tu cuenta se encuentra desactivada. Favor de ponerse en contacto con el administrador.");
+        }
 
         if (Boolean.FALSE.equals(usuario.getActivo())) {
             throw new UsuarioInactivoException(request.getCorreo());

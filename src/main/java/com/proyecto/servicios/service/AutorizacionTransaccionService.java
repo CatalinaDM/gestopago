@@ -1,7 +1,11 @@
 package com.proyecto.servicios.service;
 
 import com.proyecto.servicios.entity.usuario.Usuario;
+import com.proyecto.servicios.model.GenericResponse;
 import com.proyecto.servicios.model.pago.AutorizacionNipResponse;
+import com.proyecto.servicios.model.usuario.ActualizarNipRequest;
+import com.proyecto.servicios.model.usuario.ConfigurarNipRequest;
+import com.proyecto.servicios.model.usuario.EstadoNipResponse;
 
 import java.util.Optional;
 
@@ -29,5 +33,20 @@ public interface AutorizacionTransaccionService {
      * aplicando control de intentos fallidos y bloqueo temporal.
      */
     void validarAutorizacion(Integer usuarioId, String nipIngresado);
+
+    /**
+     * Consulta si el usuario autenticado ya cuenta con un NIP de seguridad configurado.
+     */
+    EstadoNipResponse obtenerEstadoNip(Integer usuarioId);
+
+    /**
+     * Permite a un usuario nuevo definir su propio NIP transaccional de 4 dígitos por primera vez.
+     */
+    GenericResponse configurarNip(Integer usuarioId, ConfigurarNipRequest request);
+
+    /**
+     * Permite a un usuario modificar su NIP transaccional actual por uno nuevo de 4 dígitos.
+     */
+    GenericResponse actualizarNip(Integer usuarioId, ActualizarNipRequest request);
 }
 

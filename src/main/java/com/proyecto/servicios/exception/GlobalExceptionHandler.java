@@ -21,6 +21,18 @@ import java.util.stream.Collectors;
 public class GlobalExceptionHandler {
 
     /**
+     * Manejador para rechazos explícitos de proveedor con comprobante detallado.
+     */
+    @ExceptionHandler(GestoPagoProveedorRechazoException.class)
+    public ResponseEntity<?> manejarRechazoProveedor(GestoPagoProveedorRechazoException exception, HttpServletRequest request) {
+        if (exception.getComprobante() != null) {
+            log.warn("Rechazo de proveedor con comprobante [código={}]: {}", exception.getCodigoProveedor(), exception.getMessage());
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(exception.getComprobante());
+        }
+        return manejarBusinessException(exception, request);
+    }
+
+    /**
      * Manejador para ClienteException y subclases que definen código o estado HTTP personalizado.
      */
     @ExceptionHandler(ClienteException.class)
@@ -113,7 +125,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<ApiErrorResponse> manejarBaseDeDatos(DataAccessException exception, HttpServletRequest request) {
-        log.error("Error persistencia BD ({})", exception.getClass().getSimpleName());
+        Throwable causa = exception.getMostSpecificCause();
+        log.error("Error persistencia BD ({}): {}", exception.getClass().getSimpleName(), causa != null ? causa.getMessage() : exception.getMessage());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ApiErrorResponse(
                         String.valueOf(ErrorCode.ERROR_BASE_DATOS.getCode()),

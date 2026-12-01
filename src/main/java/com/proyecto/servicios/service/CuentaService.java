@@ -18,6 +18,8 @@ public interface CuentaService {
 
     SaldoCuentaResponse depositar(String numeroCuenta, BigDecimal monto, Integer rol, Integer tokenClienteId);
 
+    CuentaResponse cambiarEstadoCuenta(String numeroCuenta, Boolean activo, Integer rol, Integer tokenClienteId);
+
     List<CuentaResponse> obtenerCuentasActivas();
 
     List<CuentaResponse> obtenerCuentasPorCliente(Integer clienteId);

@@ -1,12 +1,20 @@
 package com.proyecto.servicios.service.impl;
 
+import com.proyecto.servicios.enums.EstadoTransaccion;
+import com.proyecto.servicios.model.pago.ComprobantePagoResponse;
 import com.proyecto.servicios.service.EmailService;
+import jakarta.mail.internet.MimeMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.mail.SimpleMailMessage;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.text.DecimalFormat;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Optional;
 
 @Service
@@ -15,6 +23,12 @@ public class EmailServiceImpl implements EmailService {
 
     private final Optional<JavaMailSender> mailSender;
 
+    @Value("${spring.mail.username:}")
+    private String mailUsername;
+
+    private static final DateTimeFormatter FORMATO_FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    private static final DecimalFormat FORMATO_MONEDA = new DecimalFormat("#,##0.00");
+
     @Autowired
     public EmailServiceImpl(Optional<JavaMailSender> mailSender) {
         this.mailSender = mailSender;
@@ -22,31 +36,423 @@ public class EmailServiceImpl implements EmailService {
 
     @Override
     public void enviarCodigo2fa(String correoDestino, String codigoOtp) {
+        String codigoLimpio = codigoOtp != null ? codigoOtp.trim() : "";
+
         log.info("\n" +
                 "================================================================================\n" +
-                "📧 [GESTOPAGO - NOTIFICACIÓN DE SEGURIDAD 2FA]\n" +
+                "[GESTOPAGO - CODIGO DE VERIFICACION 2FA]\n" +
                 "Para: {}\n" +
-                "Asunto: Tu código de seguridad GestoPago\n" +
+                "Asunto: GestoPago - Tu código de verificación: {}\n" +
                 "--------------------------------------------------------------------------------\n" +
-                "Hola,\n\n" +
-                "Tu código de verificación de 6 dígitos para acceder a GestoPago es: {}\n\n" +
-                "Este código es de uso único y tiene una validez de 1 minuto y medio.\n" +
-                "Si no solicitaste este código, por favor ignora este mensaje.\n" +
+                "Tu código de verificación de 6 dígitos para acceder a GestoPago es: {}\n" +
+                "Este código es de un solo uso y tiene una vigencia de 90 segundos.\n" +
                 "================================================================================",
-                correoDestino, codigoOtp);
+                correoDestino, codigoLimpio, codigoLimpio);
 
         mailSender.ifPresent(sender -> {
+            if (mailUsername == null || mailUsername.trim().isEmpty()) {
+                log.info("No hay credenciales MAIL_USERNAME configuradas en .env. El código OTP se mantiene en consola.");
+                return;
+            }
             try {
-                SimpleMailMessage message = new SimpleMailMessage();
-                message.setTo(correoDestino);
-                message.setSubject("Tu código de verificación GestoPago");
-                message.setText("Tu código de verificación de 6 dígitos es: " + codigoOtp + "\n\nVálido durante 1 minuto y medio.");
-                sender.send(message);
-                log.info("Correo electrónico enviado con éxito a {}", correoDestino);
+                MimeMessage mimeMessage = sender.createMimeMessage();
+                MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+                helper.setFrom(mailUsername.trim(), "GestoPago");
+                helper.setTo(correoDestino);
+                helper.setSubject("GestoPago - Código de verificación: " + codigoLimpio);
+                helper.setText(construirHtml2fa(codigoLimpio), true);
+
+                sender.send(mimeMessage);
+                log.info("Correo 2FA HTML enviado con éxito a {}", correoDestino);
             } catch (Exception e) {
-                log.warn("No se pudo enviar el correo vía SMTP a {}: {}", correoDestino, e.getMessage());
+                log.warn("No se pudo enviar el correo 2FA vía SMTP a {}: {}", correoDestino, e.getMessage());
             }
         });
     }
-}
 
+    @Override
+    public void enviarComprobantePago(String correoDestino, ComprobantePagoResponse comprobante) {
+        boolean esRechazado = comprobante.getEstado() == EstadoTransaccion.FALLIDA ||
+                (comprobante.getCodigo() != null && comprobante.getCodigo() != 0);
+
+        String servicioNombre = comprobante.getServicio() != null && !comprobante.getServicio().isBlank()
+                ? comprobante.getServicio()
+                : "Servicio";
+
+        String estadoTexto = esRechazado ? "Operación Rechazada" : "Pago Confirmado";
+        String asunto = "GestoPago - " + estadoTexto + " · " + servicioNombre;
+
+        log.info("\n" +
+                "================================================================================\n" +
+                "[GESTOPAGO - COMPROBANTE DE OPERACION]\n" +
+                "Para: {}\n" +
+                "Asunto: {}\n" +
+                "Servicio: {} | Producto: {}\n" +
+                "Monto: ${} | Estatus: {}\n" +
+                "UPC: {} | Folio Op: #{}\n" +
+                "--------------------------------------------------------------------------------",
+                correoDestino, asunto, servicioNombre, comprobante.getProducto(),
+                comprobante.getTotalCobrado() != null ? comprobante.getTotalCobrado() : comprobante.getMonto(),
+                estadoTexto, comprobante.getUpc(), comprobante.getIdTransaccion());
+
+        mailSender.ifPresent(sender -> {
+            if (mailUsername == null || mailUsername.trim().isEmpty()) {
+                log.info("No hay credenciales MAIL_USERNAME configuradas en .env. El comprobante se mantiene en logs.");
+                return;
+            }
+            try {
+                MimeMessage mimeMessage = sender.createMimeMessage();
+                MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+                helper.setFrom(mailUsername.trim(), "GestoPago");
+                helper.setTo(correoDestino);
+                helper.setSubject(asunto);
+                helper.setText(construirHtmlComprobante(comprobante, esRechazado), true);
+
+                sender.send(mimeMessage);
+                log.info("Correo de comprobante de pago enviado con éxito a {}", correoDestino);
+            } catch (Exception e) {
+                log.warn("No se pudo enviar el comprobante vía SMTP a {}: {}", correoDestino, e.getMessage());
+            }
+        });
+    }
+
+    private String construirHtml2fa(String codigoOtp) {
+        String codigoSeguro = escapeHtml(codigoOtp);
+
+        return """
+            <!DOCTYPE html>
+            <html lang="es">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <meta name="color-scheme" content="light dark">
+              <meta name="supported-color-schemes" content="light dark">
+              <title>Código de Verificación - GestoPago</title>
+            </head>
+            <body style="margin: 0; padding: 32px 14px; background-color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0F172A;">
+              <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="background-color: #F1F5F9;">
+                <tr>
+                  <td align="center">
+                    <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="max-width: 540px; background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 16px; overflow: hidden;">
+                      
+                      <!-- Encabezado con identidad GestoPago (#0A2540 + acento #00D4B2) -->
+                      <tr>
+                        <td style="background-color: #0A2540; border-bottom: 3px solid #00D4B2; padding: 26px 28px; text-align: center;">
+                          <div style="font-size: 22px; font-weight: 800; color: #FFFFFF; letter-spacing: 0.4px; margin: 0;">GestoPago</div>
+                          <div style="font-size: 12px; color: #94A3B8; margin-top: 4px; letter-spacing: 0.3px;">Plataforma de Pagos de Servicios y Comercio Digital</div>
+                        </td>
+                      </tr>
+
+                      <!-- Cuerpo -->
+                      <tr>
+                        <td style="padding: 32px 28px 28px 28px; background-color: #FFFFFF; text-align: center;">
+                          
+                          <div style="display: inline-block; padding: 5px 14px; background-color: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 20px; font-size: 11px; font-weight: 700; color: #0D9488; letter-spacing: 0.6px; text-transform: uppercase; margin-bottom: 16px;">
+                            Verificación en Dos Pasos
+                          </div>
+
+                          <h1 style="margin: 0 0 10px 0; font-size: 21px; font-weight: 700; color: #0A2540;">
+                            Código de Seguridad
+                          </h1>
+                          <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.55; color: #475569;">
+                            Ingresa el siguiente código único para confirmar tu inicio de sesión en <strong>GestoPago</strong>:
+                          </p>
+
+                          <!-- Recuadro seleccionable con un toque para copiar fácilmente -->
+                          <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin: 0 auto 14px auto; max-width: 340px;">
+                            <tr>
+                              <td align="center" style="background-color: #F8FAFC; border: 2px dashed #0D9488; border-radius: 14px; padding: 20px 16px;">
+                                <div style="font-family: 'Courier New', Courier, monospace; font-size: 34px; font-weight: 800; letter-spacing: 10px; padding-left: 10px; color: #0A2540; user-select: all; -webkit-user-select: all; -moz-user-select: all; cursor: pointer;">%s</div>
+                              </td>
+                            </tr>
+                          </table>
+
+                          <!-- Indicador de copiado rápido -->
+                          <div style="margin: 0 0 24px 0;">
+                            <span style="display: inline-block; padding: 6px 14px; background-color: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 8px; font-size: 12px; color: #334155;">
+                              Toca o selecciona el código para copiarlo &middot; Código: <strong style="color: #0A2540; font-family: 'Courier New', Courier, monospace; user-select: all; -webkit-user-select: all;">%s</strong>
+                            </span>
+                          </div>
+
+                          <!-- Aviso de vigencia y seguridad -->
+                          <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin: 0 0 24px 0;">
+                            <tr>
+                              <td style="background-color: #FFFBEB; border: 1px solid #FDE68A; border-left: 4px solid #F59E0B; border-radius: 8px; padding: 14px 16px; text-align: left;">
+                                <p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #78350F;">
+                                  <strong>Aviso de seguridad:</strong> Este código es de un solo uso y caduca en <strong>1 minuto con 30 segundos</strong>. No compartas este código con nadie.
+                                </p>
+                              </td>
+                            </tr>
+                          </table>
+
+                          <!-- Pie de página -->
+                          <div style="border-top: 1px solid #E2E8F0; padding-top: 18px; text-align: center;">
+                            <p style="margin: 0 0 6px 0; font-size: 11.5px; color: #64748B; line-height: 1.45;">
+                              Si no solicitaste este acceso, te recomendamos cambiar tu contraseña de inmediato.
+                            </p>
+                            <p style="margin: 0; font-size: 11px; color: #94A3B8;">
+                              &copy; 2026 GestoPago &middot; Mensaje automático de seguridad
+                            </p>
+                          </div>
+
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </body>
+            </html>
+            """.formatted(codigoSeguro, codigoSeguro);
+    }
+
+    private String construirHtmlComprobante(ComprobantePagoResponse c, boolean esRechazado) {
+        BigDecimal montoBase = c.getMonto() != null ? c.getMonto() : BigDecimal.ZERO;
+        BigDecimal comision = c.getComision() != null ? c.getComision() : BigDecimal.ZERO;
+        BigDecimal montoTotal = c.getTotalCobrado() != null ? c.getTotalCobrado() : montoBase;
+
+        String montoTotalFmt = FORMATO_MONEDA.format(montoTotal);
+        String montoBaseFmt = FORMATO_MONEDA.format(montoBase);
+        String comisionFmt = FORMATO_MONEDA.format(comision);
+
+        String fechaHora = c.getFechaOperacion() != null
+                ? c.getFechaOperacion().format(FORMATO_FECHA)
+                : LocalDateTime.now().format(FORMATO_FECHA);
+
+        String servicio = escapeHtml(c.getServicio() != null && !c.getServicio().isBlank() ? c.getServicio() : "Servicio");
+        String producto = escapeHtml(c.getProducto() != null && !c.getProducto().isBlank() ? c.getProducto() : "Estándar");
+
+        String badgeStyle = esRechazado
+                ? "background-color: #FEF2F2; border: 1px solid #FECACA; color: #B91C1C;"
+                : "background-color: #ECFDF5; border: 1px solid #A7F3D0; color: #047857;";
+        String badgeTexto = esRechazado ? "OPERACIÓN RECHAZADA" : "PAGO CONFIRMADO";
+
+        String montoHtml = esRechazado
+                ? "<div style=\"font-size: 32px; font-weight: 800; color: #DC2626; text-decoration: line-through; margin: 6px 0 4px 0;\">$" + montoTotalFmt + " MXN</div>"
+                  + "<div style=\"font-size: 12px; color: #B91C1C; margin-bottom: 12px;\">No se realizó ningún cargo a tu cuenta</div>"
+                : "<div style=\"font-size: 32px; font-weight: 800; color: #0A2540; margin: 6px 0 12px 0;\">$" + montoTotalFmt + " MXN</div>";
+
+        String estatusBadge = esRechazado
+                ? "<span style=\"display: inline-block; padding: 3px 10px; background-color: #FEF2F2; border: 1px solid #FECACA; border-radius: 12px; color: #B91C1C; font-size: 11.5px; font-weight: 700;\">RECHAZADA</span>"
+                : "<span style=\"display: inline-block; padding: 3px 10px; background-color: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 12px; color: #047857; font-size: 11.5px; font-weight: 700;\">APROBADA</span>";
+
+        String autorizacionValor = esRechazado
+                ? "<span style=\"color: #B91C1C; font-weight: 700;\">No generada</span>"
+                : "<span style=\"color: #047857; font-weight: 700; font-family: 'Courier New', Courier, monospace;\">"
+                  + escapeHtml(c.getNumAutorizacion() != null && !c.getNumAutorizacion().isBlank() ? c.getNumAutorizacion() : "N/A")
+                  + "</span>";
+
+        StringBuilder filasExtra = new StringBuilder();
+
+        if (c.getFolio() != null && !c.getFolio().isBlank()) {
+            filasExtra.append(construirFilaTabla("Folio del Proveedor", escapeHtml(c.getFolio()), "#0F172A", true));
+        }
+
+        String referencia = c.getReferencia() != null && !c.getReferencia().isBlank()
+                ? c.getReferencia()
+                : (c.getTelefono() != null && !c.getTelefono().isBlank() ? c.getTelefono() : null);
+        if (referencia != null) {
+            filasExtra.append(construirFilaTabla("Teléfono / Referencia", escapeHtml(referencia), "#0F172A", true));
+        }
+
+        if (c.getNumeroCuenta() != null && !c.getNumeroCuenta().isBlank()) {
+            String cuentaEnmascarada = c.getNumeroCuenta().length() >= 4
+                    ? "•••• " + c.getNumeroCuenta().substring(c.getNumeroCuenta().length() - 4)
+                    : c.getNumeroCuenta();
+            filasExtra.append(construirFilaTabla("Cuenta", escapeHtml(cuentaEnmascarada), "#0F172A", false));
+        }
+
+        if (comision.compareTo(BigDecimal.ZERO) > 0) {
+            filasExtra.append(construirFilaTabla("Importe del Servicio", "$" + montoBaseFmt + " MXN", "#0F172A", false));
+            filasExtra.append(construirFilaTabla("Comisión", "$" + comisionFmt + " MXN", "#0F172A", false));
+        }
+
+        if (!esRechazado && c.getSaldoDisponible() != null) {
+            filasExtra.append(construirFilaTabla("Saldo Disponible Posterior", "$" + FORMATO_MONEDA.format(c.getSaldoDisponible()) + " MXN", "#0A2540", false));
+        }
+
+        String pinHtml = (c.getPin() != null && !c.getPin().isBlank())
+                ? """
+                  <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin: 18px 0 0 0;">
+                    <tr>
+                      <td style="background-color: #0A2540; border-radius: 12px; padding: 16px 18px; text-align: center;">
+                        <div style="font-size: 11px; color: #00D4B2; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;">PIN / Código Entregado</div>
+                        <div style="font-family: 'Courier New', Courier, monospace; font-size: 24px; font-weight: 800; color: #FFFFFF; letter-spacing: 5px; margin-top: 6px; user-select: all; -webkit-user-select: all;">%s</div>
+                        <div style="font-size: 11px; color: #94A3B8; margin-top: 6px;">Toca o selecciona el código para copiarlo</div>
+                      </td>
+                    </tr>
+                  </table>
+                  """.formatted(escapeHtml(c.getPin()))
+                : "";
+
+        String mensajeEstadoHtml;
+        if (esRechazado) {
+            String motivo = (c.getMensaje() != null && !c.getMensaje().isBlank())
+                    ? " Motivo reportado: " + escapeHtml(c.getMensaje()) + "."
+                    : "";
+            mensajeEstadoHtml = """
+                <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin: 20px 0;">
+                  <tr>
+                    <td style="background-color: #FEF2F2; border: 1px solid #FECACA; border-left: 4px solid #EF4444; border-radius: 8px; padding: 14px 16px; text-align: left;">
+                      <p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #991B1B;">
+                        <strong>Operación no aplicada:</strong> El pago fue rechazado por el proveedor y no se realizó ningún cargo a tu cuenta.%s
+                      </p>
+                    </td>
+                  </tr>
+                </table>
+                """.formatted(motivo);
+        } else {
+            mensajeEstadoHtml = """
+                <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin: 20px 0;">
+                  <tr>
+                    <td style="background-color: #ECFDF5; border: 1px solid #A7F3D0; border-left: 4px solid #10B981; border-radius: 8px; padding: 14px 16px; text-align: left;">
+                      <p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #065F46;">
+                        <strong>Pago aplicado con éxito:</strong> Tu operación fue confirmada por el proveedor. Conserva este comprobante digital para futuras consultas o aclaraciones.
+                      </p>
+                    </td>
+                  </tr>
+                </table>
+                """;
+        }
+
+        String leyendaHtml = (c.getLeyenda() != null && !c.getLeyenda().isBlank())
+                ? "<p style=\"margin: 0 0 18px 0; font-size: 11.5px; color: #64748B; text-align: left; line-height: 1.45;\">" + escapeHtml(c.getLeyenda()) + "</p>"
+                : "";
+
+        String folioOp = c.getIdTransaccion() != null ? "#" + c.getIdTransaccion() : "N/A";
+        String upcVal = escapeHtml(c.getUpc() != null && !c.getUpc().isBlank() ? c.getUpc() : "N/A");
+
+        return """
+            <!DOCTYPE html>
+            <html lang="es">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <meta name="color-scheme" content="light dark">
+              <meta name="supported-color-schemes" content="light dark">
+              <title>Comprobante de Operación - GestoPago</title>
+            </head>
+            <body style="margin: 0; padding: 32px 14px; background-color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0F172A;">
+              <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="background-color: #F1F5F9;">
+                <tr>
+                  <td align="center">
+                    <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="max-width: 560px; background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 16px; overflow: hidden;">
+                      
+                      <!-- Encabezado Corporativo GestoPago -->
+                      <tr>
+                        <td style="background-color: #0A2540; border-bottom: 3px solid #00D4B2; padding: 24px 28px; text-align: center;">
+                          <div style="font-size: 21px; font-weight: 800; color: #FFFFFF; letter-spacing: 0.4px;">GestoPago</div>
+                          <div style="font-size: 12px; color: #94A3B8; margin-top: 4px;">Comprobante Digital de Operación</div>
+                        </td>
+                      </tr>
+
+                      <!-- Contenido -->
+                      <tr>
+                        <td style="padding: 28px 26px 24px 26px; background-color: #FFFFFF; text-align: center;">
+                          
+                          <!-- Etiqueta de Estado -->
+                          <div style="display: inline-block; padding: 5px 14px; %s border-radius: 20px; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; margin-bottom: 12px;">
+                            %s
+                          </div>
+
+                          <!-- Monto, Servicio y Producto -->
+                          %s
+                          <div style="font-size: 18px; font-weight: 700; color: #0A2540; margin-top: 2px;">%s</div>
+                          <div style="display: inline-block; margin-top: 6px; padding: 4px 12px; background-color: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 16px; font-size: 12px; color: #475569; font-weight: 500;">
+                            %s
+                          </div>
+
+                          <!-- PIN opcional -->
+                          %s
+
+                          <!-- Tabla de Detalles -->
+                          <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin-top: 22px; background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px;">
+                            <tr>
+                              <td style="padding: 14px 18px;">
+                                <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="border-collapse: collapse; font-size: 13px;">
+                                  <tr>
+                                    <td style="padding: 9px 0; color: #64748B; border-bottom: 1px solid #E2E8F0; text-align: left;">Folio de Operación</td>
+                                    <td style="padding: 9px 0; color: #0F172A; font-weight: 700; border-bottom: 1px solid #E2E8F0; text-align: right;">%s</td>
+                                  </tr>
+                                  <tr>
+                                    <td style="padding: 9px 0; color: #64748B; border-bottom: 1px solid #E2E8F0; text-align: left;">Llave de Transacción (UPC)</td>
+                                    <td style="padding: 9px 0; color: #0D9488; font-weight: 700; border-bottom: 1px solid #E2E8F0; text-align: right; font-family: 'Courier New', Courier, monospace; user-select: all; -webkit-user-select: all;">%s</td>
+                                  </tr>
+                                  <tr>
+                                    <td style="padding: 9px 0; color: #64748B; border-bottom: 1px solid #E2E8F0; text-align: left;">No. de Autorización</td>
+                                    <td style="padding: 9px 0; border-bottom: 1px solid #E2E8F0; text-align: right;">%s</td>
+                                  </tr>
+                                  %s
+                                  <tr>
+                                    <td style="padding: 9px 0; color: #64748B; border-bottom: 1px solid #E2E8F0; text-align: left;">Fecha y Hora</td>
+                                    <td style="padding: 9px 0; color: #0F172A; font-weight: 600; border-bottom: 1px solid #E2E8F0; text-align: right;">%s</td>
+                                  </tr>
+                                  <tr>
+                                    <td style="padding: 9px 0; color: #64748B; text-align: left;">Estatus</td>
+                                    <td style="padding: 9px 0; text-align: right;">%s</td>
+                                  </tr>
+                                </table>
+                              </td>
+                            </tr>
+                          </table>
+
+                          <!-- Mensaje de Estado -->
+                          %s
+
+                          <!-- Leyenda del proveedor (si existe) -->
+                          %s
+
+                          <!-- Pie de página -->
+                          <div style="border-top: 1px solid #E2E8F0; padding-top: 16px; text-align: center;">
+                            <p style="margin: 0 0 4px 0; font-size: 11.5px; color: #64748B;">
+                              Este comprobante fue enviado automáticamente desde tu cuenta de GestoPago.
+                            </p>
+                            <p style="margin: 0; font-size: 11px; color: #94A3B8;">
+                              &copy; 2026 GestoPago &middot; Todos los derechos reservados
+                            </p>
+                          </div>
+
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </body>
+            </html>
+            """.formatted(
+                badgeStyle,
+                badgeTexto,
+                montoHtml,
+                servicio,
+                producto,
+                pinHtml,
+                folioOp,
+                upcVal,
+                autorizacionValor,
+                filasExtra.toString(),
+                fechaHora,
+                estatusBadge,
+                mensajeEstadoHtml,
+                leyendaHtml
+        );
+    }
+
+    private String construirFilaTabla(String etiqueta, String valor, String colorValor, boolean monospace) {
+        String font = monospace ? "font-family: 'Courier New', Courier, monospace;" : "";
+        return "<tr>"
+                + "<td style=\"padding: 9px 0; color: #64748B; border-bottom: 1px solid #E2E8F0; text-align: left;\">" + etiqueta + "</td>"
+                + "<td style=\"padding: 9px 0; color: " + colorValor + "; font-weight: 600; border-bottom: 1px solid #E2E8F0; text-align: right; " + font + "\">" + valor + "</td>"
+                + "</tr>";
+    }
+
+    private String escapeHtml(String input) {
+        if (input == null) return "";
+        return input
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
+}

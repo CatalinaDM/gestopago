@@ -120,12 +120,12 @@ public class PagoTransaccionHelper {
                 .orElseThrow(() -> new IllegalStateException("Transacción no encontrada ID: " + idTransaccion));
 
         transaccion.setEstado(EstadoTransaccion.EXITOSA);
-        transaccion.setCodigoRespuesta(xmlResponse.obtenerCodigoEfectivo());
-        transaccion.setMensajeRespuesta(xmlResponse.obtenerTextoEfectivo());
-        transaccion.setIdTxProveedor(xmlResponse.getIdTx());
-        transaccion.setNumAutorizacion(xmlResponse.getNumAutorizacion());
-        transaccion.setPinProducto(xmlResponse.obtenerPinEfectivo());
-        transaccion.setFolio(xmlResponse.obtenerFolioEfectivo());
+        transaccion.setCodigoRespuesta(truncar(xmlResponse.obtenerCodigoEfectivo(), 20));
+        transaccion.setMensajeRespuesta(truncar(xmlResponse.obtenerTextoEfectivo(), 500));
+        transaccion.setIdTxProveedor(truncar(xmlResponse.getIdTx(), 100));
+        transaccion.setNumAutorizacion(truncar(xmlResponse.getNumAutorizacion(), 100));
+        transaccion.setPinProducto(truncar(xmlResponse.obtenerPinEfectivo(), 255));
+        transaccion.setFolio(truncar(xmlResponse.obtenerFolioEfectivo(), 100));
         transaccion.setLeyenda(xmlResponse.obtenerLeyendaEfectiva());
 
         transaccion = transaccionPagoRepository.save(transaccion);
@@ -152,6 +152,7 @@ public class PagoTransaccionHelper {
                 .orElseThrow(() -> new IllegalStateException("Transacción no encontrada ID: " + idTransaccion));
 
         if (transaccion.getEstado() != EstadoTransaccion.PENDIENTE) {
+            transaccion.setCuenta(cuenta);
             return transaccion;
         }
 
@@ -162,9 +163,10 @@ public class PagoTransaccionHelper {
         cuenta.setSaldo(saldoPosterior);
         cuentaRepository.save(cuenta);
 
+        transaccion.setCuenta(cuenta);
         transaccion.setEstado(EstadoTransaccion.FALLIDA);
-        transaccion.setCodigoRespuesta(codigoRespuesta);
-        transaccion.setMensajeRespuesta(mensajeError);
+        transaccion.setCodigoRespuesta(truncar(codigoRespuesta, 20));
+        transaccion.setMensajeRespuesta(truncar(mensajeError, 500));
         transaccion = transaccionPagoRepository.save(transaccion);
 
         MovimientoCuenta reembolso = new MovimientoCuenta();
@@ -174,7 +176,7 @@ public class PagoTransaccionHelper {
         reembolso.setMonto(montoReembolso);
         reembolso.setSaldoAnterior(saldoAnterior);
         reembolso.setSaldoPosterior(saldoPosterior);
-        reembolso.setDescripcion("Reembolso automático por transacción fallida UPC: " + transaccion.getUpc());
+        reembolso.setDescripcion(truncar("Reembolso automático por transacción fallida UPC: " + transaccion.getUpc(), 255));
         movimientoCuentaRepository.save(reembolso);
 
         log.info("Transacción marcada como FALLIDA y reembolso aplicado [id={}, upc={}, cuenta={}]",
@@ -193,12 +195,20 @@ public class PagoTransaccionHelper {
 
         if (transaccion.getEstado() == EstadoTransaccion.PENDIENTE) {
             transaccion.setEstado(EstadoTransaccion.EN_REVISION);
-            transaccion.setMensajeRespuesta(motivo);
+            transaccion.setMensajeRespuesta(truncar(motivo, 500));
             transaccion = transaccionPagoRepository.save(transaccion);
             log.warn("Transacción marcada como EN_REVISION sin reembolso automático [id={}, upc={}]",
                     transaccion.getId(), transaccion.getUpc());
         }
         return transaccion;
+    }
+
+    private String truncar(String valor, int maxLen) {
+        if (valor == null) {
+            return null;
+        }
+        String limpio = valor.trim();
+        return limpio.length() <= maxLen ? limpio : limpio.substring(0, maxLen);
     }
 }
 

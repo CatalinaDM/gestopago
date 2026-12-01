@@ -1,13 +1,11 @@
 package com.proyecto.servicios.controller;
 
 import com.proyecto.servicios.model.GenericRequest;
-import com.proyecto.servicios.model.pago.AutorizacionNipResponse;
 import com.proyecto.servicios.model.pago.CompraHistorialResponse;
 import com.proyecto.servicios.model.pago.ComprobantePagoResponse;
 import com.proyecto.servicios.model.pago.DetalleCompraRequest;
 import com.proyecto.servicios.model.pago.HistorialComprasRequest;
 import com.proyecto.servicios.model.pago.RealizarPagoRequest;
-import com.proyecto.servicios.model.pago.SolicitarNipTransaccionRequest;
 import com.proyecto.servicios.service.PagoServicioService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -33,18 +31,6 @@ public class PagoController {
         this.pagoServicioService = pagoServicioService;
     }
 
-    @PostMapping("/autorizar-nip")
-    @Operation(
-            summary = "Solicitar NIP transaccional para auto-rellenado (SoftToken)",
-            description = "Genera el código NIP de autorización transaccional de 4 a 6 dígitos para el usuario autenticado que está por realizar un pago desde su cuenta activa. En base de datos solo se almacena el hash BCrypt."
-    )
-    public ResponseEntity<AutorizacionNipResponse> solicitarNipParaPago(
-            @Valid @RequestBody GenericRequest<SolicitarNipTransaccionRequest> request,
-            @Parameter(hidden = true) @RequestAttribute(value = "usuarioId", required = false) Integer usuarioId,
-            @Parameter(hidden = true) @RequestAttribute(value = "clienteId", required = false) Integer clienteId) {
-        return ResponseEntity.ok(pagoServicioService.solicitarNipParaPago(request, usuarioId, clienteId));
-    }
-
     @PostMapping("/servicios")
     @Operation(
             summary = "Realizar pago de servicio, recarga o compra de PIN",
@@ -59,8 +45,8 @@ public class PagoController {
 
     @PostMapping("/historial")
     @Operation(
-            summary = "Consultar historial de compras exitosas del usuario autenticado",
-            description = "Devuelve únicamente las operaciones de compra confirmadas como exitosas asociadas a las cuentas del usuario autenticado (Cero PathVariables)."
+            summary = "Consultar historial completo de compras del usuario autenticado",
+            description = "Devuelve todas las operaciones de pago (aprobadas, rechazadas y en revisión) asociadas a las cuentas del usuario autenticado (Cero PathVariables)."
     )
     public ResponseEntity<List<CompraHistorialResponse>> consultarHistorial(
             @RequestBody(required = false) GenericRequest<HistorialComprasRequest> request,

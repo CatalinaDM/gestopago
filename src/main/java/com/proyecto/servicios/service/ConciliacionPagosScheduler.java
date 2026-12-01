@@ -28,12 +28,16 @@ import java.util.List;
 public class ConciliacionPagosScheduler {
 
     private final TransaccionPagoRepository transaccionPagoRepository;
+    private final PagoTransaccionHelper pagoTransaccionHelper;
 
     @Value("${gestopago.tx.conciliacion.minutos-umbral:5}")
     private long minutosUmbral = 5L;
 
-    public ConciliacionPagosScheduler(TransaccionPagoRepository transaccionPagoRepository) {
+    public ConciliacionPagosScheduler(
+            TransaccionPagoRepository transaccionPagoRepository,
+            PagoTransaccionHelper pagoTransaccionHelper) {
         this.transaccionPagoRepository = transaccionPagoRepository;
+        this.pagoTransaccionHelper = pagoTransaccionHelper;
     }
 
     @Scheduled(fixedDelayString = "${gestopago.tx.conciliacion.intervalo-ms:60000}")
@@ -48,12 +52,26 @@ public class ConciliacionPagosScheduler {
         }
 
         for (TransaccionPago tx : pendientesAntiguas) {
-            tx.setEstado(EstadoTransaccion.EN_REVISION);
-            tx.setMensajeRespuesta("Marcada automáticamente EN_REVISION por exceder el tiempo máximo en estado PENDIENTE. Requiere conciliación manual con UPC: " + tx.getUpc());
+            try {
+                String numeroCuenta = tx.getCuenta() != null ? tx.getCuenta().getNumeroCuenta() : null;
+                if (numeroCuenta != null) {
+                    pagoTransaccionHelper.reversarTransaccionFallida(
+                            tx.getId(),
+                            numeroCuenta,
+                            "TIMEOUT",
+                            "Operación sin confirmación del proveedor tras exceder el tiempo de espera. Saldo reembolsado automáticamente."
+                    );
+                } else {
+                    tx.setEstado(EstadoTransaccion.FALLIDA);
+                    tx.setMensajeRespuesta("Operación sin confirmación tras exceder el tiempo máximo en estado PENDIENTE.");
+                    transaccionPagoRepository.save(tx);
+                }
+            } catch (Exception e) {
+                log.error("Error al revertir transacción pendiente ID {}: {}", tx.getId(), e.getMessage());
+            }
         }
 
-        transaccionPagoRepository.saveAll(pendientesAntiguas);
-        log.warn("Conciliación automática: {} transacciones PENDIENTE antiguas pasaron a EN_REVISION",
+        log.warn("Conciliación automática: {} transacciones PENDIENTE antiguas fueron revertidas y reembolsadas",
                 pendientesAntiguas.size());
     }
 }

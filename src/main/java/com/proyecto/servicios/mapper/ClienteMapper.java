@@ -35,6 +35,9 @@ public interface ClienteMapper {
     Cliente toEntity(ClienteRegistroRequest request);
 
     @Mapping(target = "nombreCompleto", expression = "java(construirNombreCompleto(entity))")
+    @Mapping(target = "usuarioId", expression = "java(entity.getUsuario() != null ? entity.getUsuario().getId() : null)")
+    @Mapping(target = "usuarioActivo", expression = "java(entity.getUsuario() != null ? entity.getUsuario().getActivo() : null)")
+    @Mapping(target = "usuarioIntentosFallidos", expression = "java(entity.getUsuario() != null ? entity.getUsuario().getIntentosFallidos() : null)")
     ClienteResponse toResponse(Cliente entity);
 
     List<ClienteResponse> toResponseList(List<Cliente> entities);

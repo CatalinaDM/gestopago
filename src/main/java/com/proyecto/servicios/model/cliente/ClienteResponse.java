@@ -43,4 +43,7 @@ public class ClienteResponse extends GenericResponse {
     private LocalDateTime fechaActualizacion;
     private DomicilioDTO domicilio;
     private List<CuentaResponse> cuentas;
+    private Integer usuarioId;
+    private Boolean usuarioActivo;
+    private Integer usuarioIntentosFallidos;
 }

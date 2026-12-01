@@ -5,6 +5,7 @@ import com.proyecto.servicios.entity.gestopago.GestoPagoProducto;
 import com.proyecto.servicios.entity.pago.TransaccionPago;
 import com.proyecto.servicios.entity.usuario.Usuario;
 import com.proyecto.servicios.enums.ErrorCode;
+import com.proyecto.servicios.enums.EstadoTransaccion;
 import com.proyecto.servicios.enums.ModoCaptura;
 import com.proyecto.servicios.exception.AccesoDenegadoException;
 import com.proyecto.servicios.exception.CuentaInactivaException;
@@ -18,19 +19,18 @@ import com.proyecto.servicios.mapper.TransaccionPagoMapper;
 import com.proyecto.servicios.model.GenericRequest;
 import com.proyecto.servicios.model.gestopago.GestoPagoSendTxPayload;
 import com.proyecto.servicios.model.gestopago.GestoPagoSendTxXmlResponse;
-import com.proyecto.servicios.model.pago.AutorizacionNipResponse;
 import com.proyecto.servicios.model.pago.CalculoOperacionPago;
 import com.proyecto.servicios.model.pago.CompraHistorialResponse;
 import com.proyecto.servicios.model.pago.ComprobantePagoResponse;
 import com.proyecto.servicios.model.pago.DetalleCompraRequest;
 import com.proyecto.servicios.model.pago.HistorialComprasRequest;
 import com.proyecto.servicios.model.pago.RealizarPagoRequest;
-import com.proyecto.servicios.model.pago.SolicitarNipTransaccionRequest;
 import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
 import com.proyecto.servicios.repositorys.pago.TransaccionPagoRepository;
 import com.proyecto.servicios.repositorys.usuario.UsuarioRepository;
 import com.proyecto.servicios.service.AutorizacionTransaccionService;
 import com.proyecto.servicios.service.CatalogoConsultaService;
+import com.proyecto.servicios.service.EmailService;
 import com.proyecto.servicios.service.GestoPagoIntegrationService;
 import com.proyecto.servicios.service.PagoServicioService;
 import com.proyecto.servicios.service.PagoTransaccionHelper;
@@ -38,6 +38,7 @@ import com.proyecto.servicios.service.pago.strategy.PagoPayloadStrategy;
 import com.proyecto.servicios.service.pago.strategy.PagoReferenciaPayloadStrategy;
 import com.proyecto.servicios.service.pago.strategy.PayloadFactory;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -66,12 +67,37 @@ public class PagoServicioServiceImpl implements PagoServicioService {
     private final PagoTransaccionHelper pagoTransaccionHelper;
     private final GestoPagoIntegrationService gestoPagoIntegrationService;
     private final TransaccionPagoMapper transaccionPagoMapper;
+    private final EmailService emailService;
 
     @Value("${gestopago.tx.unidad:083}")
     private String unidadConfigurada = "083";
 
     @Value("${gestopago.tx.validar-referencia-previa:false}")
     private boolean validarReferenciaPrevia = false;
+
+    @Autowired
+    public PagoServicioServiceImpl(
+            UsuarioRepository usuarioRepository,
+            CuentaRepository cuentaRepository,
+            TransaccionPagoRepository transaccionPagoRepository,
+            CatalogoConsultaService catalogoConsultaService,
+            AutorizacionTransaccionService autorizacionTransaccionService,
+            PayloadFactory payloadFactory,
+            PagoTransaccionHelper pagoTransaccionHelper,
+            GestoPagoIntegrationService gestoPagoIntegrationService,
+            TransaccionPagoMapper transaccionPagoMapper,
+            @Autowired(required = false) EmailService emailService) {
+        this.usuarioRepository = usuarioRepository;
+        this.cuentaRepository = cuentaRepository;
+        this.transaccionPagoRepository = transaccionPagoRepository;
+        this.catalogoConsultaService = catalogoConsultaService;
+        this.autorizacionTransaccionService = autorizacionTransaccionService;
+        this.payloadFactory = payloadFactory;
+        this.pagoTransaccionHelper = pagoTransaccionHelper;
+        this.gestoPagoIntegrationService = gestoPagoIntegrationService;
+        this.transaccionPagoMapper = transaccionPagoMapper;
+        this.emailService = emailService;
+    }
 
     public PagoServicioServiceImpl(
             UsuarioRepository usuarioRepository,
@@ -83,31 +109,9 @@ public class PagoServicioServiceImpl implements PagoServicioService {
             PagoTransaccionHelper pagoTransaccionHelper,
             GestoPagoIntegrationService gestoPagoIntegrationService,
             TransaccionPagoMapper transaccionPagoMapper) {
-        this.usuarioRepository = usuarioRepository;
-        this.cuentaRepository = cuentaRepository;
-        this.transaccionPagoRepository = transaccionPagoRepository;
-        this.catalogoConsultaService = catalogoConsultaService;
-        this.autorizacionTransaccionService = autorizacionTransaccionService;
-        this.payloadFactory = payloadFactory;
-        this.pagoTransaccionHelper = pagoTransaccionHelper;
-        this.gestoPagoIntegrationService = gestoPagoIntegrationService;
-        this.transaccionPagoMapper = transaccionPagoMapper;
-    }
-
-    @Override
-    public AutorizacionNipResponse solicitarNipParaPago(
-            GenericRequest<SolicitarNipTransaccionRequest> genericRequest,
-            Integer usuarioId,
-            Integer clienteId) {
-
-        if (genericRequest == null || genericRequest.getDatos() == null) {
-            throw new ValidacionException("VALIDACION-001", "Los datos de la petición son obligatorios");
-        }
-        return autorizacionTransaccionService.emitirNipParaPago(
-                usuarioId,
-                clienteId,
-                genericRequest.getDatos().getNumeroCuenta()
-        );
+        this(usuarioRepository, cuentaRepository, transaccionPagoRepository, catalogoConsultaService,
+                autorizacionTransaccionService, payloadFactory, pagoTransaccionHelper,
+                gestoPagoIntegrationService, transaccionPagoMapper, null);
     }
 
     @Override
@@ -123,6 +127,8 @@ public class PagoServicioServiceImpl implements PagoServicioService {
 
         // 1. Validar que JWT corresponda a un usuario y cliente activos
         validarUsuarioYClienteActivos(usuarioId, clienteId);
+        Usuario usuario = usuarioRepository.findById(usuarioId).orElse(null);
+        String correoUsuario = usuario != null ? usuario.getCorreo() : null;
 
         // 2. Validar que numeroCuenta pertenezca al usuario autenticado y esté ACTIVA
         String numeroCuenta = request.getNumeroCuenta().trim();
@@ -164,30 +170,102 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         try {
             xmlResponse = gestoPagoIntegrationService.enviarTransaccion(calculo.getPayload());
         } catch (GestoPagoTimeoutException timeoutEx) {
-            // Timeout o respuesta ambigua -> EN_REVISION sin reembolso automático ni reintento a ciegas
-            pagoTransaccionHelper.marcarEnRevision(
+            // Fallo de red / internet / tiempo de espera -> FALLIDA + reembolso automático para nunca descontar dinero sin confirmación
+            String mensajeAmigable = "No fue posible conectar con el proveedor en este momento. Intenta nuevamente más tarde.";
+            TransaccionPago transaccionFallida = pagoTransaccionHelper.reversarTransaccionFallida(
                     transaccionPendiente.getId(),
-                    timeoutEx.getMessage()
+                    numeroCuenta,
+                    "TIMEOUT",
+                    mensajeAmigable
             );
-            throw timeoutEx;
+
+            ComprobantePagoResponse comprobanteRechazado = transaccionPagoMapper.toComprobanteResponse(
+                    transaccionFallida,
+                    productoCatalogo,
+                    numeroCuenta,
+                    transaccionFallida.getCuenta().getSaldo(),
+                    mensajeAmigable
+            );
+            comprobanteRechazado.setEstado(EstadoTransaccion.FALLIDA);
+            comprobanteRechazado.setNumAutorizacion(null);
+            comprobanteRechazado.setCodigo(-1);
+            comprobanteRechazado.setMensaje(mensajeAmigable);
+
+            if (emailService != null && correoUsuario != null && !correoUsuario.isBlank()) {
+                try {
+                    emailService.enviarComprobantePago(correoUsuario, comprobanteRechazado);
+                } catch (Exception e) {
+                    log.warn("No se pudo enviar el correo de fallo de conexión a {}: {}", correoUsuario, e.getMessage());
+                }
+            }
+
+            throw new GestoPagoProveedorRechazoException("TIMEOUT", mensajeAmigable, comprobanteRechazado);
         } catch (GestoPagoProveedorRechazoException rechazoEx) {
             // Rechazo explícito del proveedor -> FALLIDA + reembolso (movimiento inverso)
-            pagoTransaccionHelper.reversarTransaccionFallida(
+            String mensajeAmigable = formatearMensajeRechazoAmigable(rechazoEx.getCodigoProveedor(), rechazoEx.getMessage());
+            TransaccionPago transaccionFallida = pagoTransaccionHelper.reversarTransaccionFallida(
                     transaccionPendiente.getId(),
                     numeroCuenta,
                     rechazoEx.getCodigoProveedor(),
-                    rechazoEx.getMessage()
+                    mensajeAmigable
             );
-            throw rechazoEx;
+
+            ComprobantePagoResponse comprobanteRechazado = transaccionPagoMapper.toComprobanteResponse(
+                    transaccionFallida,
+                    productoCatalogo,
+                    numeroCuenta,
+                    transaccionFallida.getCuenta().getSaldo(),
+                    mensajeAmigable
+            );
+            comprobanteRechazado.setEstado(EstadoTransaccion.FALLIDA);
+            comprobanteRechazado.setNumAutorizacion(null);
+            if (rechazoEx.getCodigoProveedor() != null && rechazoEx.getCodigoProveedor().matches("-?\\d+")) {
+                comprobanteRechazado.setCodigo(Integer.valueOf(rechazoEx.getCodigoProveedor()));
+            } else {
+                comprobanteRechazado.setCodigo(-1);
+            }
+            comprobanteRechazado.setMensaje(mensajeAmigable);
+
+            if (emailService != null && correoUsuario != null && !correoUsuario.isBlank()) {
+                try {
+                    emailService.enviarComprobantePago(correoUsuario, comprobanteRechazado);
+                } catch (Exception e) {
+                    log.warn("No se pudo enviar el correo de rechazo a {}: {}", correoUsuario, e.getMessage());
+                }
+            }
+
+            throw new GestoPagoProveedorRechazoException(rechazoEx.getCodigoProveedor(), mensajeAmigable, comprobanteRechazado);
         } catch (RuntimeException errorClaroEx) {
-            // Error claro antes de confirmar en el proveedor -> FALLIDA + reembolso
-            pagoTransaccionHelper.reversarTransaccionFallida(
+            // Cualquier otro error de comunicación / red / sistema antes de confirmar -> FALLIDA + reembolso inmediato
+            String mensajeAmigable = "El servicio no está disponible temporalmente. Intenta nuevamente en unos minutos.";
+            TransaccionPago transaccionFallida = pagoTransaccionHelper.reversarTransaccionFallida(
                     transaccionPendiente.getId(),
                     numeroCuenta,
                     "ERR",
-                    errorClaroEx.getMessage()
+                    mensajeAmigable
             );
-            throw errorClaroEx;
+
+            ComprobantePagoResponse comprobanteRechazado = transaccionPagoMapper.toComprobanteResponse(
+                    transaccionFallida,
+                    productoCatalogo,
+                    numeroCuenta,
+                    transaccionFallida.getCuenta().getSaldo(),
+                    mensajeAmigable
+            );
+            comprobanteRechazado.setEstado(EstadoTransaccion.FALLIDA);
+            comprobanteRechazado.setNumAutorizacion(null);
+            comprobanteRechazado.setCodigo(-1);
+            comprobanteRechazado.setMensaje(mensajeAmigable);
+
+            if (emailService != null && correoUsuario != null && !correoUsuario.isBlank()) {
+                try {
+                    emailService.enviarComprobantePago(correoUsuario, comprobanteRechazado);
+                } catch (Exception e) {
+                    log.warn("No se pudo enviar el correo de error de pago a {}: {}", correoUsuario, e.getMessage());
+                }
+            }
+
+            throw new GestoPagoProveedorRechazoException("ERR", mensajeAmigable, comprobanteRechazado);
         }
 
         // Segunda transacción corta (CODIGO == "01"): Confirmar EXITOSA y guardar comprobante
@@ -200,13 +278,23 @@ public class PagoServicioServiceImpl implements PagoServicioService {
                 ? xmlResponse.obtenerTextoEfectivo()
                 : "Pago aplicado exitosamente";
 
-        return transaccionPagoMapper.toComprobanteResponse(
+        ComprobantePagoResponse comprobanteExitoso = transaccionPagoMapper.toComprobanteResponse(
                 transaccionConfirmada,
                 productoCatalogo,
                 numeroCuenta,
                 transaccionPendiente.getCuenta().getSaldo(),
                 mensajeExito
         );
+
+        if (emailService != null && correoUsuario != null && !correoUsuario.isBlank()) {
+            try {
+                emailService.enviarComprobantePago(correoUsuario, comprobanteExitoso);
+            } catch (Exception e) {
+                log.warn("No se pudo enviar el correo de pago exitoso a {}: {}", correoUsuario, e.getMessage());
+            }
+        }
+
+        return comprobanteExitoso;
     }
 
     private void validarUsuarioYClienteActivos(Integer usuarioId, Integer clienteId) {
@@ -315,6 +403,49 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         return candidato;
     }
 
+    /**
+     * Convierte respuestas técnicas del proveedor (como JSONs internos, IPs o códigos crudos)
+     * en mensajes claros, breves y comprensibles para el usuario final.
+     */
+    private String formatearMensajeRechazoAmigable(String codigoProveedor, String mensajeCrudo) {
+        String codigo = codigoProveedor != null ? codigoProveedor.trim() : "";
+        String crudo = mensajeCrudo != null ? mensajeCrudo.trim() : "";
+        String lower = crudo.toLowerCase();
+
+        // Casos donde el proveedor devuelve trazas técnicas, IPs o estructuras internas
+        if ("55".equals(codigo) || lower.contains("validips") || lower.contains("validationcompleted")
+                || lower.contains("isvalid=false") || lower.contains("codigodispositivo")) {
+            return "El proveedor de servicios no se encuentra disponible temporalmente para autorizar este pago. Intenta nuevamente más tarde.";
+        }
+        if ("02".equals(codigo) || lower.contains("saldo insuficiente")) {
+            return "El proveedor no pudo procesar el servicio en este momento. Intenta nuevamente más tarde.";
+        }
+        if ("56".equals(codigo) || lower.contains("monto inválido") || lower.contains("monto invalido")) {
+            return "El monto ingresado no es aceptado por este servicio. Verifica el importe e intenta de nuevo.";
+        }
+        if ("50".equals(codigo) || lower.contains("referencia") || lower.contains("teléfono") || lower.contains("telefono")) {
+            return "El servicio no aceptó el pago. Verifica que el número telefónico o referencia sean correctos.";
+        }
+        if ("82".equals(codigo) || "TIMEOUT".equalsIgnoreCase(codigo) || lower.contains("timeout") || lower.contains("tiempo de espera")) {
+            return "No fue posible conectar con el proveedor en este momento. Intenta nuevamente más tarde.";
+        }
+
+        // Si es un texto técnico (llaves, stacktraces, HTTP o demasiado largo), usar mensaje limpio
+        if (crudo.isEmpty() || crudo.contains("{") || crudo.contains("}") || crudo.contains("=")
+                || crudo.contains("Exception") || crudo.length() > 140) {
+            return "El servicio no pudo procesar el pago en este momento. Intenta nuevamente más tarde.";
+        }
+
+        // Limpiar prefijo técnico "Rechazado por GestoPago [código X]: ..." si viene envuelto
+        String limpio = crudo.replaceFirst("^Rechazado por GestoPago\\s*\\[[^\\]]*\\]:\\s*", "")
+                .replaceAll("\\s*\\(Tu saldo fue reembolsado automáticamente\\)\\s*$", "")
+                .trim();
+
+        return limpio.isEmpty()
+                ? "El servicio no pudo procesar el pago en este momento. Intenta nuevamente más tarde."
+                : limpio;
+    }
+
     @Override
     public java.util.List<CompraHistorialResponse> consultarHistorialComprasExitosas(
             Integer clienteId,
@@ -323,10 +454,11 @@ public class PagoServicioServiceImpl implements PagoServicioService {
             throw new AccesoDenegadoException("No se identificó el cliente autenticado para consultar compras");
         }
 
-        java.util.List<TransaccionPago> exitosas = transaccionPagoRepository
-                .findByCuentaClienteIdAndEstadoOrderByFechaCreacionDesc(clienteId, com.proyecto.servicios.enums.EstadoTransaccion.EXITOSA);
+        // Retornar todas las operaciones del cliente (exitosas, rechazadas y en revisión) ordenadas de la más reciente a la más antigua
+        java.util.List<TransaccionPago> transacciones = transaccionPagoRepository
+                .findByCuentaClienteIdOrderByFechaCreacionDesc(clienteId);
 
-        return exitosas.stream()
+        return transacciones.stream()
                 .map(this::toCompraHistorialResponse)
                 .toList();
     }
@@ -369,7 +501,7 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         } catch (Exception ignored) {
         }
 
-        return CompraHistorialResponse.builder()
+        CompraHistorialResponse response = CompraHistorialResponse.builder()
                 .id(tx.getId())
                 .fechaHora(tx.getFechaCreacion())
                 .idProducto(tx.getIdProducto())
@@ -388,6 +520,8 @@ public class PagoServicioServiceImpl implements PagoServicioService {
                 .leyenda(tx.getLeyenda())
                 .estado(tx.getEstado() != null ? tx.getEstado().name() : null)
                 .build();
+        response.setMensaje(tx.getMensajeRespuesta());
+        return response;
     }
 }
 

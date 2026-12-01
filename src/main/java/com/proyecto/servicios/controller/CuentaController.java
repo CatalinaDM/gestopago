@@ -2,6 +2,7 @@ package com.proyecto.servicios.controller;
 
 import com.proyecto.servicios.exception.ValidacionException;
 import com.proyecto.servicios.model.GenericRequest;
+import com.proyecto.servicios.model.cuenta.CuentaEstadoRequest;
 import com.proyecto.servicios.model.cuenta.CuentaResponse;
 import com.proyecto.servicios.model.cuenta.DepositoCuentaRequest;
 import com.proyecto.servicios.model.cuenta.SaldoCuentaResponse;
@@ -67,8 +68,8 @@ public class CuentaController {
 
     @PostMapping("/depositar")
     @Operation(
-            summary = "Depositar saldo en una cuenta bancaria",
-            description = "Acredita el monto indicado al saldo disponible de una cuenta activa. Puede ejecutarlo el titular de la cuenta o un Administrador."
+            summary = "Depositar saldo (Admin) o Transferir a otra cuenta (Cliente)",
+            description = "Si lo ejecuta un Administrador, acredita el monto directamente a la cuenta activa indicada. Si lo ejecuta un Cliente, realiza una transferencia descontando de su propia cuenta activa y acreditando a la cuenta destino (no permite transferirse a la misma cuenta)."
     )
     public ResponseEntity<SaldoCuentaResponse> depositar(
             @Valid @RequestBody GenericRequest<DepositoCuentaRequest> request,
@@ -80,6 +81,26 @@ public class CuentaController {
         return ResponseEntity.ok(cuentaService.depositar(
                 request.getDatos().getNumeroCuenta(),
                 request.getDatos().getMonto(),
+                rol,
+                clienteId
+        ));
+    }
+
+    @PostMapping("/estado")
+    @Operation(
+            summary = "Encender o apagar una cuenta/tarjeta bancaria",
+            description = "Permite al titular o al Administrador apagar temporalmente una cuenta/tarjeta (impidiendo cargos y pagos) o volverla a encender."
+    )
+    public ResponseEntity<CuentaResponse> cambiarEstadoCuenta(
+            @Valid @RequestBody GenericRequest<CuentaEstadoRequest> request,
+            @Parameter(hidden = true) @RequestAttribute(value = "rol", required = false) Integer rol,
+            @Parameter(hidden = true) @RequestAttribute(value = "clienteId", required = false) Integer clienteId) {
+        if (request == null || request.getDatos() == null) {
+            throw new ValidacionException("VALIDACION-001", "Los datos de estado de cuenta son obligatorios");
+        }
+        return ResponseEntity.ok(cuentaService.cambiarEstadoCuenta(
+                request.getDatos().getNumeroCuenta(),
+                request.getDatos().getActivo(),
                 rol,
                 clienteId
         ));
