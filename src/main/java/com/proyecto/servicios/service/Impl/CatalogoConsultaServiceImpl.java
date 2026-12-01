@@ -125,11 +125,7 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
         if (productos == null) {
             return List.of();
         }
-        productos.forEach(p -> {
-            if (p.getModoCaptura() == null || p.getModoCaptura() == ModoCaptura.NO_SOPORTADO) {
-                p.setModoCaptura(clasificadorComponent.clasificar(p));
-            }
-        });
+        productos.forEach(p -> p.setModoCaptura(clasificadorComponent.clasificar(p)));
         return productos;
     }
 
@@ -141,17 +137,19 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
 
     @Override
     public List<CategoriaCatalogoResponse> obtenerCategorias() {
-        log.info("Consultando categorías soportadas desde catálogo local");
+        log.info("Consultando categorías soportadas agrupadas desde catálogo local");
         Map<Integer, Long> serviciosPorCategoria = obtenerProductosSoportados().stream()
-                .filter(p -> p.getIdCatTipoServicio() != null && p.getIdServicio() != null)
+                .filter(p -> p.getIdServicio() != null)
                 .collect(Collectors.groupingBy(
-                        GestoPagoProducto::getIdCatTipoServicio,
+                        clasificadorComponent::obtenerIdCategoriaAgrupada,
                         Collectors.mapping(GestoPagoProducto::getIdServicio,
                                 Collectors.collectingAndThen(Collectors.toSet(), s -> (long) s.size()))
                 ));
 
         return serviciosPorCategoria.entrySet().stream()
-                .sorted(Map.Entry.comparingByKey())
+                .sorted(Comparator
+                        .comparingInt((Map.Entry<Integer, Long> entry) -> clasificadorComponent.obtenerOrdenCategoria(entry.getKey()))
+                        .thenComparing(Map.Entry::getKey))
                 .map(entry -> CategoriaCatalogoResponse.builder()
                         .idCatTipoServicio(entry.getKey())
                         .nombre(clasificadorComponent.obtenerNombreCategoria(entry.getKey()))
@@ -162,19 +160,19 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
 
     @Override
     public List<ServicioCatalogoResponse> obtenerServiciosPorCategoria(Integer idCatTipoServicio) {
-        log.info("Consultando servicios locales para la categoría: {}", idCatTipoServicio);
+        log.info("Consultando servicios locales para la categoría agrupada: {}", idCatTipoServicio);
         Map<Integer, ServicioCatalogoResponse> serviciosUnicos = new LinkedHashMap<>();
 
         obtenerProductosSoportados().stream()
-                .filter(p -> Objects.equals(p.getIdCatTipoServicio(), idCatTipoServicio))
+                .filter(p -> Objects.equals(clasificadorComponent.obtenerIdCategoriaAgrupada(p), idCatTipoServicio))
                 .filter(p -> p.getIdServicio() != null)
-                .sorted(Comparator.comparing(p -> p.getServicio() != null ? p.getServicio() : ""))
+                .sorted(Comparator.comparing(p -> p.getServicio() != null ? p.getServicio() : "", String.CASE_INSENSITIVE_ORDER))
                 .forEach(p -> serviciosUnicos.putIfAbsent(
                         p.getIdServicio(),
                         ServicioCatalogoResponse.builder()
                                 .idServicio(p.getIdServicio())
                                 .servicio(p.getServicio())
-                                .idCatTipoServicio(p.getIdCatTipoServicio())
+                                .idCatTipoServicio(idCatTipoServicio)
                                 .build()
                 ));
 
@@ -201,9 +199,7 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
                 .findFirst()
                 .orElseGet(() -> productoRepository.findFirstByIdProducto(idProducto)
                         .map(p -> {
-                            if (p.getModoCaptura() == null || p.getModoCaptura() == ModoCaptura.NO_SOPORTADO) {
-                                p.setModoCaptura(clasificadorComponent.clasificar(p));
-                            }
+                            p.setModoCaptura(clasificadorComponent.clasificar(p));
                             return p;
                         })
                         .orElseThrow(() -> new ProductoNoEncontradoException(idProducto)));
