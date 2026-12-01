@@ -97,4 +97,8 @@ public class JwtUtil {
         Object sessionId = obtenerClaims(token).get("sessionId");
         return sessionId != null ? sessionId.toString() : null;
     }
+
+    public long getExpirationMs() {
+        return expirationMs;
+    }
 }

@@ -19,6 +19,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -104,7 +105,7 @@ public class AuthServiceImpl implements AuthService {
         String plataforma = request.getPlataforma() != null ? request.getPlataforma().toUpperCase() : null;
 
         if (plataforma != null && !plataforma.isBlank()) {
-            if (usuario.getSesionActivaId() != null
+            if (tieneSesionVigente(usuario)
                     && !Boolean.TRUE.equals(request.getForzarCierreSesion())) {
                 String plataformaActual = usuario.getPlataformaActiva() != null && !usuario.getPlataformaActiva().isBlank()
                         ? usuario.getPlataformaActiva()
@@ -279,6 +280,24 @@ public class AuthServiceImpl implements AuthService {
                 log.info("Sesión cerrada en servidor para usuario ID: {}", usuarioId);
             });
         }
+    }
+
+    private boolean tieneSesionVigente(Usuario usuario) {
+        if (usuario.getSesionActivaId() == null) {
+            return false;
+        }
+        if (usuario.getFechaSesionActiva() != null) {
+            long ttlMs = jwtUtil.getExpirationMs() > 0 ? jwtUtil.getExpirationMs() : 86400000L;
+            LocalDateTime expiracion = usuario.getFechaSesionActiva().plus(Duration.ofMillis(ttlMs));
+            if (LocalDateTime.now().isAfter(expiracion)) {
+                usuario.setSesionActivaId(null);
+                usuario.setPlataformaActiva(null);
+                usuario.setFechaSesionActiva(null);
+                usuarioRepository.save(usuario);
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

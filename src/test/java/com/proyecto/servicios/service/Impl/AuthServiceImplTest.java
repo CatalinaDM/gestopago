@@ -160,4 +160,31 @@ class AuthServiceImplTest {
         assertNull(usuario.getSesionActivaId());
         assertFalse(Boolean.TRUE.equals(authService.obtenerEstadoSesion(1, "sesion-actual").getSesionActiva()));
     }
+
+    @Test
+    void login_ConSesionExpirada_LimpiaYContinuaA2faSinPedirConfirmacion() {
+        LoginRequest request = new LoginRequest("test@example.com", "Password123!");
+        request.setPlataforma("WEB");
+        request.setForzarCierreSesion(false);
+
+        Usuario usuario = new Usuario();
+        usuario.setId(1);
+        usuario.setCorreo("test@example.com");
+        usuario.setPassword("hashed_pass");
+        usuario.setActivo(true);
+        usuario.setSesionActivaId("sesion-expirada");
+        usuario.setPlataformaActiva("WEB");
+        usuario.setFechaSesionActiva(java.time.LocalDateTime.now().minusDays(3));
+
+        when(usuarioRepository.findByCorreo("test@example.com")).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.matches("Password123!", "hashed_pass")).thenReturn(true);
+        when(passwordEncoder.encode(anyString())).thenReturn("otp-hash");
+        when(jwtUtil.getExpirationMs()).thenReturn(86400000L);
+
+        LoginResponse response = authService.login(request);
+
+        assertFalse(Boolean.TRUE.equals(response.getRequiereConfirmacionCierre()));
+        assertTrue(Boolean.TRUE.equals(response.getRequiere2fa()));
+        assertNull(usuario.getSesionActivaId());
+    }
 }
