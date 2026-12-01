@@ -39,10 +39,14 @@ public class SecurityConfig implements WebMvcConfigurer {
                         "/clientes/**",
                         "/cuentas/**",
                         "/usuarios/**",
-                        "/pagos/**"
+                        "/pagos/**",
+                        "/auth/logout",
+                        "/auth/estado-sesion"
                 )
                 .excludePathPatterns(
-                        "/auth/**",
+                        "/auth/login",
+                        "/auth/verificar-2fa",
+                        "/auth/reenviar-2fa",
                         "/swagger-ui/**",
                         "/v3/api-docs/**",
                         "/swagger-ui.html",

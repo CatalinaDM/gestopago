@@ -36,7 +36,7 @@ public class JwtInterceptor implements HandlerInterceptor {
 
         // Permitir registro público de clientes (Onboarding)
         String uri = request.getRequestURI();
-        if ("POST".equalsIgnoreCase(request.getMethod()) && (uri.endsWith("/clientes") || uri.endsWith("/clientes/"))) {
+        if ("POST".equalsIgnoreCase(request.getMethod()) && (uri.endsWith("/clientes") || uri.endsWith("/clientes/") || uri.endsWith("/clientes/verificar-correo"))) {
             return true;
         }
 
@@ -54,9 +54,9 @@ public class JwtInterceptor implements HandlerInterceptor {
 
         Integer usuarioId = jwtUtil.obtenerUsuarioId(token);
         String tokenSessionId = jwtUtil.obtenerSessionId(token);
+        boolean esConsultaEstadoSesion = uri.endsWith("/auth/estado-sesion");
 
-        // Control centralizado de sesión única: verificar si la sesión sigue activa
-        if (usuarioId != null && tokenSessionId != null) {
+        if (usuarioId != null && !esConsultaEstadoSesion) {
             Optional<Usuario> usuarioOpt = usuarioRepository.findById(usuarioId);
             if (usuarioOpt.isPresent()) {
                 Usuario usuario = usuarioOpt.get();
@@ -64,7 +64,13 @@ public class JwtInterceptor implements HandlerInterceptor {
                     escribirError(response, HttpStatus.FORBIDDEN, "AUTH-002", "Usuario inactivo o bloqueado");
                     return false;
                 }
-                if (usuario.getSesionActivaId() != null && !tokenSessionId.equals(usuario.getSesionActivaId())) {
+                if (usuario.getSesionActivaId() == null) {
+                    log.warn("AUTH-009: Sesión cerrada en servidor para usuario ID {}", usuarioId);
+                    escribirError(response, HttpStatus.UNAUTHORIZED, "AUTH-009",
+                            "Tu sesión ha sido finalizada. Por favor, inicia sesión nuevamente.");
+                    return false;
+                }
+                if (tokenSessionId == null || !tokenSessionId.equals(usuario.getSesionActivaId())) {
                     log.warn("AUTH-009: Sesión invalidada para usuario ID {} debido a nuevo inicio de sesión en plataforma {}",
                             usuarioId, usuario.getPlataformaActiva());
                     escribirError(response, HttpStatus.UNAUTHORIZED, "AUTH-009",

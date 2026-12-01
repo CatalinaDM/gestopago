@@ -19,6 +19,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -54,7 +56,7 @@ class AuthServiceImplTest {
 
         when(usuarioRepository.findByCorreo("test@example.com")).thenReturn(Optional.of(usuario));
         when(passwordEncoder.matches("Password123!", "hashed_pass")).thenReturn(true);
-        when(jwtUtil.generarToken("test@example.com", 1, 10, 2)).thenReturn("jwt-token-sample");
+        when(jwtUtil.generarToken(eq("test@example.com"), eq(1), eq(10), eq(2), anyString())).thenReturn("jwt-token-sample");
 
         LoginResponse response = authService.login(request);
 
@@ -115,6 +117,47 @@ class AuthServiceImplTest {
         UsuarioInactivoException ex = assertThrows(UsuarioInactivoException.class, () -> authService.login(request));
         assertFalse(usuario.getActivo());
         assertEquals(3, usuario.getIntentosFallidos());
-        assertTrue(ex.getMessage().contains("Acceso bloqueado"));
+        assertTrue(ex.getMessage().toLowerCase().contains("bloqueada"));
+    }
+
+    @Test
+    void login_ConSesionActivaMismaPlataforma_RequiereConfirmacionCierre() {
+        LoginRequest request = new LoginRequest("test@example.com", "Password123!");
+        request.setPlataforma("WEB");
+        request.setForzarCierreSesion(false);
+
+        Usuario usuario = new Usuario();
+        usuario.setId(1);
+        usuario.setCorreo("test@example.com");
+        usuario.setPassword("hashed_pass");
+        usuario.setActivo(true);
+        usuario.setSesionActivaId("sesion-123");
+        usuario.setPlataformaActiva("WEB");
+
+        when(usuarioRepository.findByCorreo("test@example.com")).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.matches("Password123!", "hashed_pass")).thenReturn(true);
+
+        LoginResponse response = authService.login(request);
+
+        assertTrue(Boolean.TRUE.equals(response.getRequiereConfirmacionCierre()));
+        assertEquals("WEB", response.getPlataformaActiva());
+    }
+
+    @Test
+    void obtenerEstadoSesion_DetectaSesionActivaYRevocada() {
+        Usuario usuario = new Usuario();
+        usuario.setId(1);
+        usuario.setCorreo("test@example.com");
+        usuario.setSesionActivaId("sesion-actual");
+        usuario.setPlataformaActiva("MOVIL");
+
+        when(usuarioRepository.findById(1)).thenReturn(Optional.of(usuario));
+
+        assertTrue(Boolean.TRUE.equals(authService.obtenerEstadoSesion(1, "sesion-actual").getSesionActiva()));
+        assertFalse(Boolean.TRUE.equals(authService.obtenerEstadoSesion(1, "sesion-vieja").getSesionActiva()));
+
+        authService.cerrarSesion(1);
+        assertNull(usuario.getSesionActivaId());
+        assertFalse(Boolean.TRUE.equals(authService.obtenerEstadoSesion(1, "sesion-actual").getSesionActiva()));
     }
 }

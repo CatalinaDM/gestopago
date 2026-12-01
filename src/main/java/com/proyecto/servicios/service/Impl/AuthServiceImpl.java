@@ -103,18 +103,18 @@ public class AuthServiceImpl implements AuthService {
 
         String plataforma = request.getPlataforma() != null ? request.getPlataforma().toUpperCase() : null;
 
-        // Si se especificó plataforma (Web o Móvil), aplicar control de sesión única y flujo 2FA
         if (plataforma != null && !plataforma.isBlank()) {
-            // Verificar si ya existe una sesión activa en otra plataforma y no se ha forzado el cierre
-            if (usuario.getSesionActivaId() != null && usuario.getPlataformaActiva() != null
-                    && !usuario.getPlataformaActiva().equalsIgnoreCase(plataforma)
+            if (usuario.getSesionActivaId() != null
                     && !Boolean.TRUE.equals(request.getForzarCierreSesion())) {
-                log.info("Detectada sesión activa existente en {} para usuario: {}", usuario.getPlataformaActiva(), usuario.getCorreo());
+                String plataformaActual = usuario.getPlataformaActiva() != null && !usuario.getPlataformaActiva().isBlank()
+                        ? usuario.getPlataformaActiva()
+                        : "OTRO DISPOSITIVO";
+                log.info("Detectada sesión activa existente en {} para usuario: {}", plataformaActual, usuario.getCorreo());
                 return LoginResponse.builder()
                         .requiereConfirmacionCierre(true)
-                        .plataformaActiva(usuario.getPlataformaActiva())
+                        .plataformaActiva(plataformaActual)
                         .correo(usuario.getCorreo())
-                        .mensaje("Existe una sesión activa en la plataforma " + usuario.getPlataformaActiva() +
+                        .mensaje("Existe una sesión activa en la plataforma " + plataformaActual +
                                 ". ¿Deseas finalizar la sesión anterior para ingresar aquí?")
                         .build();
             }
@@ -274,6 +274,7 @@ public class AuthServiceImpl implements AuthService {
             usuarioRepository.findById(usuarioId).ifPresent(u -> {
                 u.setSesionActivaId(null);
                 u.setPlataformaActiva(null);
+                u.setFechaSesionActiva(null);
                 usuarioRepository.save(u);
                 log.info("Sesión cerrada en servidor para usuario ID: {}", usuarioId);
             });
