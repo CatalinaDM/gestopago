@@ -39,6 +39,33 @@ public class ClienteController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
+    @PostMapping("/verificar-correo")
+    @Operation(
+            summary = "Verificar disponibilidad de correo electrónico (Público)",
+            description = "Comprueba en tiempo real si un correo electrónico ya se encuentra registrado en la base de datos antes de concluir el registro."
+    )
+    public ResponseEntity<java.util.Map<String, Object>> verificarCorreoDisponible(
+            @RequestBody(required = false) java.util.Map<String, Object> body) {
+        String correo = null;
+        if (body != null) {
+            if (body.get("correo") != null) {
+                correo = body.get("correo").toString();
+            } else if (body.get("email") != null) {
+                correo = body.get("email").toString();
+            } else if (body.get("datos") instanceof java.util.Map<?, ?> datos) {
+                Object c = datos.get("correo") != null ? datos.get("correo") : datos.get("email");
+                if (c != null) correo = c.toString();
+            }
+        }
+        boolean disponible = clienteService.correoDisponible(correo);
+        return ResponseEntity.ok(java.util.Map.of(
+                "disponible", disponible,
+                "mensaje", disponible
+                        ? "Correo electrónico disponible"
+                        : "Este correo electrónico ya está registrado. Usa otro o inicia sesión."
+        ));
+    }
+
     @PostMapping("/consulta")
     @Operation(
             summary = "Punto único de consulta flexible y paginada (Solo Admin)",

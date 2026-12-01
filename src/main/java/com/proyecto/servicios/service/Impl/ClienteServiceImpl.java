@@ -118,6 +118,16 @@ public class ClienteServiceImpl implements ClienteService {
     }
 
     @Override
+    public boolean correoDisponible(String correo) {
+        if (correo == null || correo.isBlank()) {
+            return false;
+        }
+        String limpio = correo.trim();
+        return !clienteRepository.existsByEmailIgnoreCase(limpio)
+                && !usuarioRepository.existsByCorreoIgnoreCase(limpio);
+    }
+
+    @Override
     public Page<ClienteResponse> consultar(GenericRequest<ClienteConsultaRequest> genericRequest) {
         ClienteConsultaRequest criteria = genericRequest != null && genericRequest.getDatos() != null
                 ? genericRequest.getDatos()
@@ -356,7 +366,7 @@ public class ClienteServiceImpl implements ClienteService {
 
         // Validar unicidad de correo si cambió
         if (!cliente.getEmail().equalsIgnoreCase(request.getEmail())) {
-            if (clienteRepository.existsByEmailIgnoreCase(request.getEmail()) || usuarioRepository.existsByCorreo(request.getEmail())) {
+            if (clienteRepository.existsByEmailIgnoreCase(request.getEmail().trim()) || usuarioRepository.existsByCorreoIgnoreCase(request.getEmail().trim())) {
                 log.warn("CLIENTE-004: Correo duplicado en actualización: {}", request.getEmail());
                 throw new CorreoDuplicadoException(request.getEmail());
             }
@@ -469,7 +479,7 @@ public class ClienteServiceImpl implements ClienteService {
             log.warn("CLIENTE-003: RFC duplicado: {}", rfc);
             throw new RfcDuplicadoException(rfc);
         }
-        if (clienteRepository.existsByEmailIgnoreCase(email) || usuarioRepository.existsByCorreo(email)) {
+        if (clienteRepository.existsByEmailIgnoreCase(email.trim()) || usuarioRepository.existsByCorreoIgnoreCase(email.trim())) {
             log.warn("CLIENTE-004: Correo duplicado: {}", email);
             throw new CorreoDuplicadoException(email);
         }

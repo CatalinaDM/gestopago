@@ -78,7 +78,7 @@ public class ClienteRegistroRequest {
     private String ocupacion;
 
     @NotBlank(message = "La empresa es obligatoria")
-    @Size(min = 2, max = 100, message = "La empresa debe tener entre 2 y 100 caracteres")
+    @Size(min = 4, max = 100, message = "La empresa debe tener entre 4 y 100 caracteres")
     private String empresa;
 
     @NotNull(message = "El ingreso mensual es obligatorio")

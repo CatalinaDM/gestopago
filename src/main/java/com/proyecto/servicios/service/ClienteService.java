@@ -18,6 +18,8 @@ public interface ClienteService {
 
     ClienteResponse registrarCliente(GenericRequest<ClienteRegistroRequest> request);
 
+    boolean correoDisponible(String correo);
+
     // Consulta unificada por DTO con filtros combinables y paginación
     Page<ClienteResponse> consultar(GenericRequest<ClienteConsultaRequest> request);
 
