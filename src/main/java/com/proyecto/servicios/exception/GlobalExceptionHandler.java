@@ -32,6 +32,15 @@ public class GlobalExceptionHandler {
         return manejarBusinessException(exception, request);
     }
 
+    @ExceptionHandler(SaldoInsuficienteException.class)
+    public ResponseEntity<?> manejarSaldoInsuficiente(SaldoInsuficienteException exception, HttpServletRequest request) {
+        if (exception.getComprobante() != null) {
+            log.warn("Saldo insuficiente con comprobante: {}", exception.getMessage());
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(exception.getComprobante());
+        }
+        return manejarClienteException(exception, request);
+    }
+
     /**
      * Manejador para ClienteException y subclases que definen código o estado HTTP personalizado.
      */

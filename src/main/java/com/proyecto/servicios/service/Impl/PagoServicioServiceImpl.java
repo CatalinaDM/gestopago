@@ -12,6 +12,7 @@ import com.proyecto.servicios.exception.CuentaInactivaException;
 import com.proyecto.servicios.exception.CuentaNoEncontradaException;
 import com.proyecto.servicios.exception.GestoPagoProveedorRechazoException;
 import com.proyecto.servicios.exception.GestoPagoTimeoutException;
+import com.proyecto.servicios.exception.SaldoInsuficienteException;
 import com.proyecto.servicios.exception.UsuarioInactivoException;
 import com.proyecto.servicios.exception.UsuarioNoEncontradoException;
 import com.proyecto.servicios.exception.ValidacionException;
@@ -156,14 +157,70 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         // E (Opcional, detrás de flag): Validación previa de referencia con producto tipoFront 4 si está disponible
         ejecutarValidacionPreviaReferenciaSiAplica(productoCatalogo, calculo, horaLocal);
 
-        // 6 y Reserva (Primera transacción corta): Bloquea cuenta (PESSIMISTIC_WRITE), valida saldo >= monto+comision, descuenta y guarda PENDIENTE
-        TransaccionPago transaccionPendiente = pagoTransaccionHelper.reservarSaldoYCrearPendiente(
-                numeroCuenta,
-                clienteId,
-                productoCatalogo,
-                calculo,
-                upc
-        );
+        TransaccionPago transaccionPendiente;
+        try {
+            transaccionPendiente = pagoTransaccionHelper.reservarSaldoYCrearPendiente(
+                    numeroCuenta,
+                    clienteId,
+                    productoCatalogo,
+                    calculo,
+                    upc
+            );
+        } catch (SaldoInsuficienteException saldoEx) {
+            String motivoSaldo = saldoEx.getMessage() != null && !saldoEx.getMessage().isBlank()
+                    ? saldoEx.getMessage()
+                    : "Saldo insuficiente en la cuenta para cubrir el monto total.";
+            TransaccionPago transaccionRechazada = pagoTransaccionHelper.registrarTransaccionRechazadaSinCargo(
+                    numeroCuenta,
+                    productoCatalogo,
+                    calculo,
+                    upc,
+                    "SALDO_INSUF",
+                    motivoSaldo
+            );
+            ComprobantePagoResponse comprobanteRechazado = transaccionRechazada != null
+                    ? transaccionPagoMapper.toComprobanteResponse(
+                            transaccionRechazada,
+                            productoCatalogo,
+                            numeroCuenta,
+                            transaccionRechazada.getCuenta() != null ? transaccionRechazada.getCuenta().getSaldo() : null,
+                            motivoSaldo
+                    )
+                    : ComprobantePagoResponse.builder()
+                            .upc(upc)
+                            .numeroCuenta(numeroCuenta)
+                            .idServicio(productoCatalogo.getIdServicio())
+                            .idProducto(productoCatalogo.getIdProducto())
+                            .servicio(productoCatalogo.getServicio())
+                            .producto(productoCatalogo.getProducto())
+                            .telefono(calculo.getTelefonoEnviado())
+                            .referencia(calculo.getReferenciaEnviada())
+                            .monto(calculo.getMonto())
+                            .comision(calculo.getComision())
+                            .totalCobrado(calculo.getTotalCobrado())
+                            .estado(EstadoTransaccion.FALLIDA)
+                            .leyenda(productoCatalogo.getLegend())
+                            .fechaOperacion(java.time.LocalDateTime.now())
+                            .build();
+            comprobanteRechazado.setEstado(EstadoTransaccion.FALLIDA);
+            comprobanteRechazado.setNumAutorizacion(null);
+            comprobanteRechazado.setCodigo(-1);
+            comprobanteRechazado.setMensaje(motivoSaldo);
+            if ((comprobanteRechazado.getLeyenda() == null || comprobanteRechazado.getLeyenda().isBlank())
+                    && productoCatalogo.getLegend() != null) {
+                comprobanteRechazado.setLeyenda(productoCatalogo.getLegend());
+            }
+
+            if (emailService != null && correoUsuario != null && !correoUsuario.isBlank()) {
+                try {
+                    emailService.enviarComprobantePago(correoUsuario, comprobanteRechazado);
+                } catch (Exception e) {
+                    log.warn("No se pudo enviar el correo de saldo insuficiente a {}: {}", correoUsuario, e.getMessage());
+                }
+            }
+
+            throw new SaldoInsuficienteException(motivoSaldo, comprobanteRechazado);
+        }
 
         // Llamada a GestoPago FUERA de la transacción de base de datos
         GestoPagoSendTxXmlResponse xmlResponse;
@@ -492,11 +549,16 @@ public class PagoServicioServiceImpl implements PagoServicioService {
     private CompraHistorialResponse toCompraHistorialResponse(TransaccionPago tx) {
         String nombreProd = "Producto #" + tx.getIdProducto();
         String nombreServ = "Servicio #" + tx.getIdServicio();
+        String leyendaEfectiva = tx.getLeyenda();
         try {
             GestoPagoProducto prod = catalogoConsultaService.obtenerProductoSoportadoPorId(tx.getIdProducto());
             if (prod != null) {
                 if (prod.getProducto() != null) nombreProd = prod.getProducto();
                 if (prod.getServicio() != null) nombreServ = prod.getServicio();
+                if ((leyendaEfectiva == null || leyendaEfectiva.isBlank())
+                        && prod.getLegend() != null && !prod.getLegend().isBlank()) {
+                    leyendaEfectiva = prod.getLegend();
+                }
             }
         } catch (Exception ignored) {
         }
@@ -517,7 +579,7 @@ public class PagoServicioServiceImpl implements PagoServicioService {
                 .numAutorizacion(tx.getNumAutorizacion())
                 .folio(tx.getFolio())
                 .pin(tx.getPinProducto())
-                .leyenda(tx.getLeyenda())
+                .leyenda(leyendaEfectiva)
                 .estado(tx.getEstado() != null ? tx.getEstado().name() : null)
                 .build();
         response.setMensaje(tx.getMensajeRespuesta());

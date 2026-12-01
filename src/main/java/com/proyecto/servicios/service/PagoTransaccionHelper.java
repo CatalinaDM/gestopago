@@ -92,6 +92,7 @@ public class PagoTransaccionHelper {
         transaccion.setMonto(calculo.getMonto());
         transaccion.setComision(calculo.getComision());
         transaccion.setTotalCobrado(totalCobrar);
+        transaccion.setLeyenda(productoCatalogo.getLegend());
         transaccion.setEstado(EstadoTransaccion.PENDIENTE);
         transaccion = transaccionPagoRepository.save(transaccion);
 
@@ -126,7 +127,10 @@ public class PagoTransaccionHelper {
         transaccion.setNumAutorizacion(truncar(xmlResponse.getNumAutorizacion(), 100));
         transaccion.setPinProducto(truncar(xmlResponse.obtenerPinEfectivo(), 255));
         transaccion.setFolio(truncar(xmlResponse.obtenerFolioEfectivo(), 100));
-        transaccion.setLeyenda(xmlResponse.obtenerLeyendaEfectiva());
+        String leyendaXml = xmlResponse.obtenerLeyendaEfectiva();
+        if (leyendaXml != null && !leyendaXml.isBlank()) {
+            transaccion.setLeyenda(leyendaXml);
+        }
 
         transaccion = transaccionPagoRepository.save(transaccion);
         log.info("Transacción confirmada como EXITOSA [id={}, upc={}, idTxProveedor={}]",
@@ -199,6 +203,42 @@ public class PagoTransaccionHelper {
             transaccion = transaccionPagoRepository.save(transaccion);
             log.warn("Transacción marcada como EN_REVISION sin reembolso automático [id={}, upc={}]",
                     transaccion.getId(), transaccion.getUpc());
+        }
+        return transaccion;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public TransaccionPago registrarTransaccionRechazadaSinCargo(
+            String numeroCuenta,
+            GestoPagoProducto productoCatalogo,
+            CalculoOperacionPago calculo,
+            String upc,
+            String codigoRespuesta,
+            String mensajeError) {
+
+        Cuenta cuenta = cuentaRepository.findByNumeroCuenta(numeroCuenta).orElse(null);
+        if (cuenta == null) {
+            return null;
+        }
+
+        TransaccionPago transaccion = new TransaccionPago();
+        transaccion.setCuenta(cuenta);
+        transaccion.setIdProducto(productoCatalogo.getIdProducto());
+        transaccion.setIdServicio(productoCatalogo.getIdServicio());
+        transaccion.setUpc(upc);
+        transaccion.setReferenciaEnviada(calculo.getReferenciaEnviada());
+        transaccion.setTelefonoEnviado(calculo.getTelefonoEnviado());
+        transaccion.setMonto(calculo.getMonto());
+        transaccion.setComision(calculo.getComision());
+        transaccion.setTotalCobrado(calculo.getTotalCobrado().setScale(2, RoundingMode.HALF_UP));
+        transaccion.setEstado(EstadoTransaccion.FALLIDA);
+        transaccion.setCodigoRespuesta(truncar(codigoRespuesta, 20));
+        transaccion.setMensajeRespuesta(truncar(mensajeError, 500));
+        transaccion.setLeyenda(productoCatalogo.getLegend());
+        TransaccionPago guardada = transaccionPagoRepository.save(transaccion);
+        if (guardada != null) {
+            guardada.setCuenta(cuenta);
+            return guardada;
         }
         return transaccion;
     }

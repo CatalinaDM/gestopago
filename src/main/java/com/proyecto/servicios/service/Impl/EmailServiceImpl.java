@@ -288,14 +288,14 @@ public class EmailServiceImpl implements EmailService {
         String mensajeEstadoHtml;
         if (esRechazado) {
             String motivo = (c.getMensaje() != null && !c.getMensaje().isBlank())
-                    ? " Motivo reportado: " + escapeHtml(c.getMensaje()) + "."
+                    ? " Motivo: " + escapeHtml(c.getMensaje())
                     : "";
             mensajeEstadoHtml = """
                 <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin: 20px 0;">
                   <tr>
                     <td style="background-color: #FEF2F2; border: 1px solid #FECACA; border-left: 4px solid #DC2626; border-radius: 8px; padding: 14px 16px; text-align: left;">
                       <p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #991B1B;">
-                        <strong>Operación no aplicada:</strong> El pago fue rechazado por el proveedor y no se realizó ningún cargo a tu cuenta.%s
+                        <strong>Operación rechazada:</strong> No se aplicó ningún cargo a tu cuenta.%s
                       </p>
                     </td>
                   </tr>
@@ -316,7 +316,16 @@ public class EmailServiceImpl implements EmailService {
         }
 
         String leyendaHtml = (c.getLeyenda() != null && !c.getLeyenda().isBlank())
-                ? "<p style=\"margin: 0 0 18px 0; font-size: 11.5px; color: #4F6358; text-align: left; line-height: 1.45;\">" + escapeHtml(c.getLeyenda()) + "</p>"
+                ? """
+                  <table role="presentation" width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin: 0 0 18px 0;">
+                    <tr>
+                      <td style="background-color: #F6F8F7; border: 1px solid #D6E0DA; border-radius: 8px; padding: 12px 14px; text-align: left;">
+                        <div style="font-size: 11px; font-weight: 700; color: #375534; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 4px;">Leyenda del servicio</div>
+                        <p style="margin: 0; font-size: 11.5px; color: #4F6358; line-height: 1.45;">%s</p>
+                      </td>
+                    </tr>
+                  </table>
+                  """.formatted(escapeHtml(c.getLeyenda()))
                 : "";
 
         String folioOp = c.getIdTransaccion() != null ? "#" + c.getIdTransaccion() : "N/A";
