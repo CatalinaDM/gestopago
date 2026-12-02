@@ -115,6 +115,8 @@ public class UsuarioServiceImpl implements UsuarioService {
 
         usuario.setActivo(true);
         usuario.setIntentosFallidos(0);
+        usuario.setIntentosFallidosNip(0);
+        usuario.setNipBloqueadoHasta(null);
         usuarioRepository.save(usuario);
         log.info("Usuario ID: {} reactivado y desbloqueado exitosamente", id);
         return GenericResponse.success("Usuario desbloqueado y reactivado exitosamente");

@@ -17,5 +17,13 @@ public interface TransaccionPagoRepository extends JpaRepository<TransaccionPago
     Optional<TransaccionPago> findByUpc(String upc);
 
     List<TransaccionPago> findByEstadoAndFechaCreacionBefore(EstadoTransaccion estado, LocalDateTime fechaLimite);
+
+    List<TransaccionPago> findByCuentaClienteIdAndEstadoOrderByFechaCreacionDesc(Integer clienteId, EstadoTransaccion estado);
+
+    List<TransaccionPago> findByCuentaClienteIdOrderByFechaCreacionDesc(Integer clienteId);
+
+    Optional<TransaccionPago> findByIdAndCuentaClienteId(Integer id, Integer clienteId);
+
+    Optional<TransaccionPago> findByUpcAndCuentaClienteId(String upc, Integer clienteId);
 }
 

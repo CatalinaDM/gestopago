@@ -48,6 +48,7 @@ public interface TransaccionPagoMapper {
 
     @AfterMapping
     default void completarMensajePorDefecto(
+            GestoPagoProducto productoCatalogo,
             String mensajeRespuesta,
             @MappingTarget ComprobantePagoResponse target) {
         if (target.getCodigo() == null) {
@@ -55,6 +56,12 @@ public interface TransaccionPagoMapper {
         }
         if (target.getMensaje() == null || target.getMensaje().isBlank()) {
             target.setMensaje(mensajeRespuesta != null ? mensajeRespuesta : "Operación exitosa");
+        }
+        if ((target.getLeyenda() == null || target.getLeyenda().isBlank())
+                && productoCatalogo != null
+                && productoCatalogo.getLegend() != null
+                && !productoCatalogo.getLegend().isBlank()) {
+            target.setLeyenda(productoCatalogo.getLegend().trim());
         }
     }
 }

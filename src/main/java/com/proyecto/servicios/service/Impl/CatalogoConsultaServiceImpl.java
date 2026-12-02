@@ -36,6 +36,20 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
     private final CatalogoService catalogoService;
     private final CatalogoClasificadorComponent clasificadorComponent;
 
+    @Autowired(required = false)
+    private com.proyecto.servicios.client.GestoPagoProductClient gestoPagoProductClient;
+
+    @Autowired(required = false)
+    private com.proyecto.servicios.service.GestoPagoTokenService gestoPagoTokenService;
+
+    @org.springframework.beans.factory.annotation.Value("${gestopago.tx.api-key:}")
+    private String apiKey;
+
+    @org.springframework.beans.factory.annotation.Value("${gestopago.product.url:https://gestopago.portalventas.net}")
+    private String productBaseUrl;
+
+    private final java.util.concurrent.ConcurrentHashMap<Integer, com.proyecto.servicios.model.catalogo.ServicioLogoResponse> logosCache = new java.util.concurrent.ConcurrentHashMap<>();
+
     public CatalogoConsultaServiceImpl(
             CatalogoCacheService catalogoCacheService,
             GestoPagoProductoRepository productoRepository,
@@ -111,11 +125,7 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
         if (productos == null) {
             return List.of();
         }
-        productos.forEach(p -> {
-            if (p.getModoCaptura() == null || p.getModoCaptura() == ModoCaptura.NO_SOPORTADO) {
-                p.setModoCaptura(clasificadorComponent.clasificar(p));
-            }
-        });
+        productos.forEach(p -> p.setModoCaptura(clasificadorComponent.clasificar(p)));
         return productos;
     }
 
@@ -127,17 +137,19 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
 
     @Override
     public List<CategoriaCatalogoResponse> obtenerCategorias() {
-        log.info("Consultando categorías soportadas desde catálogo local");
+        log.info("Consultando categorías soportadas agrupadas desde catálogo local");
         Map<Integer, Long> serviciosPorCategoria = obtenerProductosSoportados().stream()
-                .filter(p -> p.getIdCatTipoServicio() != null && p.getIdServicio() != null)
+                .filter(p -> p.getIdServicio() != null)
                 .collect(Collectors.groupingBy(
-                        GestoPagoProducto::getIdCatTipoServicio,
+                        clasificadorComponent::obtenerIdCategoriaAgrupada,
                         Collectors.mapping(GestoPagoProducto::getIdServicio,
                                 Collectors.collectingAndThen(Collectors.toSet(), s -> (long) s.size()))
                 ));
 
         return serviciosPorCategoria.entrySet().stream()
-                .sorted(Map.Entry.comparingByKey())
+                .sorted(Comparator
+                        .comparingInt((Map.Entry<Integer, Long> entry) -> clasificadorComponent.obtenerOrdenCategoria(entry.getKey()))
+                        .thenComparing(Map.Entry::getKey))
                 .map(entry -> CategoriaCatalogoResponse.builder()
                         .idCatTipoServicio(entry.getKey())
                         .nombre(clasificadorComponent.obtenerNombreCategoria(entry.getKey()))
@@ -148,19 +160,19 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
 
     @Override
     public List<ServicioCatalogoResponse> obtenerServiciosPorCategoria(Integer idCatTipoServicio) {
-        log.info("Consultando servicios locales para la categoría: {}", idCatTipoServicio);
+        log.info("Consultando servicios locales para la categoría agrupada: {}", idCatTipoServicio);
         Map<Integer, ServicioCatalogoResponse> serviciosUnicos = new LinkedHashMap<>();
 
         obtenerProductosSoportados().stream()
-                .filter(p -> Objects.equals(p.getIdCatTipoServicio(), idCatTipoServicio))
+                .filter(p -> Objects.equals(clasificadorComponent.obtenerIdCategoriaAgrupada(p), idCatTipoServicio))
                 .filter(p -> p.getIdServicio() != null)
-                .sorted(Comparator.comparing(p -> p.getServicio() != null ? p.getServicio() : ""))
+                .sorted(Comparator.comparing(p -> p.getServicio() != null ? p.getServicio() : "", String.CASE_INSENSITIVE_ORDER))
                 .forEach(p -> serviciosUnicos.putIfAbsent(
                         p.getIdServicio(),
                         ServicioCatalogoResponse.builder()
                                 .idServicio(p.getIdServicio())
                                 .servicio(p.getServicio())
-                                .idCatTipoServicio(p.getIdCatTipoServicio())
+                                .idCatTipoServicio(idCatTipoServicio)
                                 .build()
                 ));
 
@@ -187,9 +199,7 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
                 .findFirst()
                 .orElseGet(() -> productoRepository.findFirstByIdProducto(idProducto)
                         .map(p -> {
-                            if (p.getModoCaptura() == null || p.getModoCaptura() == ModoCaptura.NO_SOPORTADO) {
-                                p.setModoCaptura(clasificadorComponent.clasificar(p));
-                            }
+                            p.setModoCaptura(clasificadorComponent.clasificar(p));
                             return p;
                         })
                         .orElseThrow(() -> new ProductoNoEncontradoException(idProducto)));
@@ -210,5 +220,51 @@ public class CatalogoConsultaServiceImpl implements CatalogoConsultaService {
                 .filter(p -> Objects.equals(p.getIdServicio(), idServicio))
                 .filter(p -> Objects.equals(p.getTipoFront(), 4))
                 .findFirst();
+    }
+
+    @Override
+    public com.proyecto.servicios.model.catalogo.ServicioLogoResponse obtenerLogoServicio(Integer idServicio) {
+        if (idServicio == null) {
+            throw new com.proyecto.servicios.exception.ValidacionException("VALIDACION-001", "El idServicio es obligatorio");
+        }
+
+        if (logosCache.containsKey(idServicio)) {
+            return logosCache.get(idServicio);
+        }
+
+        byte[] imagenBytes = null;
+        if (gestoPagoProductClient != null && gestoPagoTokenService != null) {
+            try {
+                String token = gestoPagoTokenService.obtenerTokenValido();
+                String authHeader = "Bearer " + token;
+                String base = productBaseUrl != null && !productBaseUrl.isBlank() ? productBaseUrl.trim() : "https://gestopago.portalventas.net";
+                java.net.URI uri = java.net.URI.create(base + "/sistema/images/gestopago/servicios/" + idServicio + ".png");
+                imagenBytes = gestoPagoProductClient.getServiceLogo(uri, authHeader, apiKey != null && !apiKey.isBlank() ? apiKey : null);
+            } catch (Exception e) {
+                log.warn("No fue posible descargar logo oficial para idServicio={}: {}", idServicio, e.getMessage());
+            }
+        }
+
+        com.proyecto.servicios.model.catalogo.ServicioLogoResponse response;
+        if (imagenBytes != null && imagenBytes.length > 0) {
+            String b64 = java.util.Base64.getEncoder().encodeToString(imagenBytes);
+            response = com.proyecto.servicios.model.catalogo.ServicioLogoResponse.builder()
+                    .idServicio(idServicio)
+                    .formato("png")
+                    .imagenBase64(b64)
+                    .dataUri("data:image/png;base64," + b64)
+                    .build();
+        } else {
+            // Fallback: Logo transparente o placeholder estilizado
+            response = com.proyecto.servicios.model.catalogo.ServicioLogoResponse.builder()
+                    .idServicio(idServicio)
+                    .formato("png")
+                    .imagenBase64("")
+                    .dataUri("")
+                    .build();
+        }
+
+        logosCache.put(idServicio, response);
+        return response;
     }
 }

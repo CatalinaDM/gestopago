@@ -14,4 +14,6 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Integer> {
     Optional<Usuario> findByClienteId(Integer clienteId);
 
     boolean existsByCorreo(String correo);
+
+    boolean existsByCorreoIgnoreCase(String correo);
 }

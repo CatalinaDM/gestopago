@@ -96,7 +96,7 @@ public class GestoPagoIntegrationServiceImpl implements GestoPagoIntegrationServ
                         : "Tiempo de espera alcanzado con el proveedor; la operación quedó en revisión");
             }
             log.warn("TX-GP-006: Proveedor rechazó la transacción [upc={}, codigo={}]", payload.getUpc(), codigo);
-            throw new GestoPagoProveedorRechazoException(codigo, textoError);
+            throw new GestoPagoProveedorRechazoException(codigo, textoError, response.getNumAutorizacion());
         }
 
         log.info("Respuesta exitosa de GestoPago sendTx [upc={}, codigo=01, idTx={}]",

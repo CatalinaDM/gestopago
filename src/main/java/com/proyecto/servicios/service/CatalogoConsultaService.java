@@ -4,6 +4,7 @@ import com.proyecto.servicios.entity.gestopago.GestoPagoProducto;
 import com.proyecto.servicios.model.catalogo.CategoriaCatalogoResponse;
 import com.proyecto.servicios.model.catalogo.ProductoFormularioResponse;
 import com.proyecto.servicios.model.catalogo.ServicioCatalogoResponse;
+import com.proyecto.servicios.model.catalogo.ServicioLogoResponse;
 
 import java.util.List;
 import java.util.Optional;
@@ -21,4 +22,6 @@ public interface CatalogoConsultaService {
     GestoPagoProducto obtenerProductoSoportadoPorId(Integer idProducto);
 
     Optional<GestoPagoProducto> buscarProductoVerificacionPorServicio(Integer idServicio);
+
+    ServicioLogoResponse obtenerLogoServicio(Integer idServicio);
 }

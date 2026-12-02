@@ -39,12 +39,18 @@ class PayloadFactoryTest {
                 CatalogoClasificadorComponent.calcularModoCaptura(1, 1, "a"));
         assertEquals(ModoCaptura.PAGO_REFERENCIA,
                 CatalogoClasificadorComponent.calcularModoCaptura(2, 15, "b"));
+        assertEquals(ModoCaptura.PAGO_REFERENCIA,
+                CatalogoClasificadorComponent.calcularModoCaptura(2, 5, "bc"));
+        assertEquals(ModoCaptura.PAGO_REFERENCIA,
+                CatalogoClasificadorComponent.calcularModoCaptura(2, 2, "a"));
         assertEquals(ModoCaptura.PAGO_CODIGO_BARRAS,
                 CatalogoClasificadorComponent.calcularModoCaptura(2, 15, "c"));
         assertEquals(ModoCaptura.PREPAGO_PIN,
                 CatalogoClasificadorComponent.calcularModoCaptura(1, 10, "a"));
         assertEquals(ModoCaptura.PREPAGO_PIN,
                 CatalogoClasificadorComponent.calcularModoCaptura(1, 11, "a"));
+        assertEquals(ModoCaptura.PAGO_REFERENCIA,
+                CatalogoClasificadorComponent.calcularModoCaptura(2, 10, "a"));
         assertEquals(ModoCaptura.NO_SOPORTADO,
                 CatalogoClasificadorComponent.calcularModoCaptura(4, 15, "b"));
         assertEquals(ModoCaptura.NO_SOPORTADO,

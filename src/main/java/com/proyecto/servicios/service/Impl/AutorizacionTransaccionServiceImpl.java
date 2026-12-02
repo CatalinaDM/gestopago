@@ -9,7 +9,12 @@ import com.proyecto.servicios.exception.CuentaNoEncontradaException;
 import com.proyecto.servicios.exception.NipInvalidoException;
 import com.proyecto.servicios.exception.UsuarioInactivoException;
 import com.proyecto.servicios.exception.UsuarioNoEncontradoException;
+import com.proyecto.servicios.exception.ValidacionException;
+import com.proyecto.servicios.model.GenericResponse;
 import com.proyecto.servicios.model.pago.AutorizacionNipResponse;
+import com.proyecto.servicios.model.usuario.ActualizarNipRequest;
+import com.proyecto.servicios.model.usuario.ConfigurarNipRequest;
+import com.proyecto.servicios.model.usuario.EstadoNipResponse;
 import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
 import com.proyecto.servicios.repositorys.usuario.UsuarioRepository;
 import com.proyecto.servicios.service.AutorizacionTransaccionService;
@@ -155,6 +160,125 @@ public class AutorizacionTransaccionServiceImpl implements AutorizacionTransacci
         }
 
         log.info("Autorización transaccional validada exitosamente para usuario ID: {}", usuarioId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public EstadoNipResponse obtenerEstadoNip(Integer usuarioId) {
+        if (usuarioId == null) {
+            throw new AccesoDenegadoException("AUTH-003", "Se requiere sesión autenticada para consultar el estado del NIP");
+        }
+
+        Usuario usuario = obtenerUsuarioActivo(usuarioId);
+        boolean configurado = usuario.getNipHash() != null && !usuario.getNipHash().isBlank();
+        boolean bloqueado = usuario.getNipBloqueadoHasta() != null
+                && usuario.getNipBloqueadoHasta().isAfter(LocalDateTime.now());
+
+        EstadoNipResponse response = EstadoNipResponse.builder()
+                .nipConfigurado(configurado)
+                .bloqueado(bloqueado)
+                .bloqueadoHasta(bloqueado ? usuario.getNipBloqueadoHasta() : null)
+                .fechaActualizacionNip(usuario.getFechaActualizacionNip())
+                .build();
+        response.setCodigo(0);
+        response.setMensaje(configurado
+                ? "El usuario cuenta con un NIP de seguridad configurado"
+                : "El usuario aún no ha creado su NIP de seguridad");
+        return response;
+    }
+
+    @Override
+    @Transactional
+    public GenericResponse configurarNip(Integer usuarioId, ConfigurarNipRequest request) {
+        if (usuarioId == null) {
+            throw new AccesoDenegadoException("AUTH-003", "Se requiere sesión autenticada para configurar el NIP");
+        }
+        if (request == null || request.getNipNuevo() == null || request.getConfirmarNip() == null) {
+            throw new ValidacionException("NIP-001", "Debes ingresar y confirmar tu NIP de seguridad de 4 dígitos");
+        }
+
+        Usuario usuario = obtenerUsuarioActivo(usuarioId);
+
+        if (usuario.getNipHash() != null && !usuario.getNipHash().isBlank()) {
+            throw new ValidacionException("NIP-002", "Ya cuentas con un NIP de seguridad configurado. Utiliza la opción para modificar tu NIP.");
+        }
+
+        String nip = request.getNipNuevo().trim();
+        String confirmar = request.getConfirmarNip().trim();
+
+        if (!nip.matches("^\\d{4}$")) {
+            throw new ValidacionException("NIP-003", "El NIP de seguridad debe contener exactamente 4 dígitos numéricos");
+        }
+        if (!nip.equals(confirmar)) {
+            throw new ValidacionException("NIP-004", "Los NIP ingresados no coinciden");
+        }
+        if (coincideConPassword(nip, null, usuario.getPassword())) {
+            throw new ValidacionException("NIP-005", "El NIP de seguridad no puede ser igual a tu contraseña de acceso");
+        }
+
+        usuario.setNipHash(passwordEncoder.encode(nip));
+        usuario.setIntentosFallidosNip(0);
+        usuario.setNipBloqueadoHasta(null);
+        usuario.setFechaActualizacionNip(LocalDateTime.now());
+        usuarioRepository.save(usuario);
+
+        log.info("NIP de seguridad creado por el usuario ID: {}", usuarioId);
+        return GenericResponse.success("NIP de seguridad creado correctamente");
+    }
+
+    @Override
+    @Transactional(noRollbackFor = NipInvalidoException.class)
+    public GenericResponse actualizarNip(Integer usuarioId, ActualizarNipRequest request) {
+        if (usuarioId == null) {
+            throw new AccesoDenegadoException("AUTH-003", "Se requiere sesión autenticada para modificar el NIP");
+        }
+        if (request == null || request.getNipActual() == null || request.getNipNuevo() == null || request.getConfirmarNip() == null) {
+            throw new ValidacionException("NIP-001", "Debes ingresar tu NIP actual, el nuevo NIP y su confirmación");
+        }
+
+        Usuario usuario = obtenerUsuarioActivo(usuarioId);
+        verificarSiEstaBloqueado(usuario);
+
+        if (usuario.getNipHash() == null || usuario.getNipHash().isBlank()) {
+            throw new NipInvalidoException(ErrorCode.NIP_NO_CONFIGURADO, "Aún no tienes un NIP configurado. Crea uno primero.");
+        }
+
+        String nipActual = request.getNipActual().trim();
+        String nipNuevo = request.getNipNuevo().trim();
+        String confirmar = request.getConfirmarNip().trim();
+
+        if (!passwordEncoder.matches(nipActual, usuario.getNipHash())) {
+            registrarIntentoFallido(usuario);
+            if (usuario.getNipBloqueadoHasta() != null && usuario.getNipBloqueadoHasta().isAfter(LocalDateTime.now())) {
+                throw new NipInvalidoException(
+                        ErrorCode.NIP_BLOQUEADO,
+                        "El NIP ha sido bloqueado temporalmente por exceder el número de intentos permitidos"
+                );
+            }
+            throw new NipInvalidoException(ErrorCode.NIP_INVALIDO, "El NIP actual ingresado es incorrecto");
+        }
+
+        if (!nipNuevo.matches("^\\d{4}$")) {
+            throw new ValidacionException("NIP-003", "El nuevo NIP de seguridad debe contener exactamente 4 dígitos numéricos");
+        }
+        if (!nipNuevo.equals(confirmar)) {
+            throw new ValidacionException("NIP-004", "El nuevo NIP y su confirmación no coinciden");
+        }
+        if (passwordEncoder.matches(nipNuevo, usuario.getNipHash())) {
+            throw new ValidacionException("NIP-006", "El nuevo NIP debe ser diferente al NIP actual");
+        }
+        if (coincideConPassword(nipNuevo, null, usuario.getPassword())) {
+            throw new ValidacionException("NIP-005", "El NIP de seguridad no puede ser igual a tu contraseña de acceso");
+        }
+
+        usuario.setNipHash(passwordEncoder.encode(nipNuevo));
+        usuario.setIntentosFallidosNip(0);
+        usuario.setNipBloqueadoHasta(null);
+        usuario.setFechaActualizacionNip(LocalDateTime.now());
+        usuarioRepository.save(usuario);
+
+        log.info("NIP de seguridad actualizado por el usuario ID: {}", usuarioId);
+        return GenericResponse.success("NIP de seguridad actualizado correctamente");
     }
 
     private Usuario obtenerUsuarioActivo(Integer usuarioId) {

@@ -23,16 +23,30 @@ public class SecurityConfig implements WebMvcConfigurer {
     }
 
     @Override
+    public void addCorsMappings(org.springframework.web.servlet.config.annotation.CorsRegistry registry) {
+        registry.addMapping("/**")
+                .allowedOriginPatterns("*")
+                .allowedMethods("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")
+                .allowedHeaders("*")
+                .allowCredentials(true)
+                .maxAge(3600);
+    }
+
+    @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(jwtInterceptor)
                 .addPathPatterns(
                         "/clientes/**",
                         "/cuentas/**",
                         "/usuarios/**",
-                        "/pagos/**"
+                        "/pagos/**",
+                        "/auth/logout",
+                        "/auth/estado-sesion"
                 )
                 .excludePathPatterns(
-                        "/auth/**",
+                        "/auth/login",
+                        "/auth/verificar-2fa",
+                        "/auth/reenviar-2fa",
                         "/swagger-ui/**",
                         "/v3/api-docs/**",
                         "/swagger-ui.html",

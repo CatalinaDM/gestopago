@@ -49,6 +49,25 @@ public class Usuario {
     @Column(name = "fecha_actualizacion_nip")
     private LocalDateTime fechaActualizacionNip;
 
+    @Column(name = "sesion_activa_id", length = 64)
+    private String sesionActivaId;
+
+    @Column(name = "plataforma_activa", length = 20)
+    private String plataformaActiva;
+
+    @Column(name = "fecha_sesion_activa")
+    private LocalDateTime fechaSesionActiva;
+
+    @JsonIgnore
+    @Column(name = "otp_2fa_hash", length = 255)
+    private String otp2faHash;
+
+    @Column(name = "otp_2fa_expiracion")
+    private LocalDateTime otp2faExpiracion;
+
+    @Column(name = "otp_2fa_intentos", nullable = false)
+    private Integer otp2faIntentos = 0;
+
     @Column(name = "activo", nullable = false)
     private Boolean activo = true;
 
@@ -70,6 +89,9 @@ public class Usuario {
         }
         if (this.intentosFallidosNip == null) {
             this.intentosFallidosNip = 0;
+        }
+        if (this.otp2faIntentos == null) {
+            this.otp2faIntentos = 0;
         }
         if (this.activo == null) {
             this.activo = true;
