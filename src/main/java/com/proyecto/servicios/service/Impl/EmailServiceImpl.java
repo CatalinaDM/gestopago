@@ -1,5 +1,6 @@
 package com.proyecto.servicios.service.impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.proyecto.servicios.enums.EstadoTransaccion;
 import com.proyecto.servicios.model.pago.ComprobantePagoResponse;
 import com.proyecto.servicios.service.EmailService;
@@ -12,19 +13,39 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
 @Slf4j
 public class EmailServiceImpl implements EmailService {
 
+    private static final String BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
+
     private final Optional<JavaMailSender> mailSender;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
 
     @Value("${spring.mail.username:}")
     private String mailUsername;
+
+    @Value("${brevo.api-key:}")
+    private String brevoApiKey;
+
+    @Value("${brevo.sender-email:}")
+    private String brevoSenderEmail;
 
     private static final DateTimeFormatter FORMATO_FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
     private static final DecimalFormat FORMATO_MONEDA = new DecimalFormat("#,##0.00");
@@ -49,25 +70,8 @@ public class EmailServiceImpl implements EmailService {
                 "================================================================================",
                 correoDestino, codigoLimpio, codigoLimpio);
 
-        mailSender.ifPresent(sender -> {
-            if (mailUsername == null || mailUsername.trim().isEmpty()) {
-                log.info("No hay credenciales MAIL_USERNAME configuradas en .env. El código OTP se mantiene en consola.");
-                return;
-            }
-            try {
-                MimeMessage mimeMessage = sender.createMimeMessage();
-                MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
-                helper.setFrom(mailUsername.trim(), "GestoPago");
-                helper.setTo(correoDestino);
-                helper.setSubject("GestoPago - Código de verificación: " + codigoLimpio);
-                helper.setText(construirHtml2fa(codigoLimpio), true);
-
-                sender.send(mimeMessage);
-                log.info("Correo 2FA HTML enviado con éxito a {}", correoDestino);
-            } catch (Exception e) {
-                log.warn("No se pudo enviar el correo 2FA vía SMTP a {}: {}", correoDestino, e.getMessage());
-            }
-        });
+        String asunto = "GestoPago - Código de verificación: " + codigoLimpio;
+        enviarCorreoHtml(correoDestino, asunto, construirHtml2fa(codigoLimpio), "2FA");
     }
 
     @Override
@@ -95,25 +99,72 @@ public class EmailServiceImpl implements EmailService {
                 comprobante.getTotalCobrado() != null ? comprobante.getTotalCobrado() : comprobante.getMonto(),
                 estadoTexto, comprobante.getUpc(), comprobante.getIdTransaccion());
 
+        enviarCorreoHtml(correoDestino, asunto, construirHtmlComprobante(comprobante, esRechazado), "comprobante");
+    }
+
+    private void enviarCorreoHtml(String correoDestino, String asunto, String html, String tipo) {
+        String remitente = (brevoSenderEmail != null && !brevoSenderEmail.isBlank())
+                ? brevoSenderEmail.trim()
+                : (mailUsername != null ? mailUsername.trim() : "");
+
+        if (brevoApiKey != null && !brevoApiKey.isBlank()) {
+            if (remitente.isEmpty()) {
+                log.warn("BREVO_API_KEY configurada pero falta MAIL_USERNAME o BREVO_SENDER_EMAIL.");
+                return;
+            }
+            enviarPorBrevoHttps(remitente, correoDestino, asunto, html, tipo);
+            return;
+        }
+
         mailSender.ifPresent(sender -> {
-            if (mailUsername == null || mailUsername.trim().isEmpty()) {
-                log.info("No hay credenciales MAIL_USERNAME configuradas en .env. El comprobante se mantiene en logs.");
+            if (remitente.isEmpty()) {
+                log.info("No hay credenciales MAIL_USERNAME configuradas. El correo {} se mantiene en consola.", tipo);
                 return;
             }
             try {
                 MimeMessage mimeMessage = sender.createMimeMessage();
                 MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
-                helper.setFrom(mailUsername.trim(), "GestoPago");
+                helper.setFrom(remitente, "GestoPago");
                 helper.setTo(correoDestino);
                 helper.setSubject(asunto);
-                helper.setText(construirHtmlComprobante(comprobante, esRechazado), true);
+                helper.setText(html, true);
 
                 sender.send(mimeMessage);
-                log.info("Correo de comprobante de pago enviado con éxito a {}", correoDestino);
+                log.info("Correo {} enviado con éxito vía SMTP a {}", tipo, correoDestino);
             } catch (Exception e) {
-                log.warn("No se pudo enviar el comprobante vía SMTP a {}: {}", correoDestino, e.getMessage());
+                log.warn("No se pudo enviar el correo {} vía SMTP a {}: {}", tipo, correoDestino, e.getMessage());
             }
         });
+    }
+
+    private void enviarPorBrevoHttps(String remitente, String correoDestino, String asunto, String html, String tipo) {
+        try {
+            Map<String, Object> payload = Map.of(
+                    "sender", Map.of("name", "GestoPago", "email", remitente),
+                    "to", List.of(Map.of("email", correoDestino)),
+                    "subject", asunto,
+                    "htmlContent", html
+            );
+            String jsonBody = objectMapper.writeValueAsString(payload);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BREVO_API_URL))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("accept", "application/json")
+                    .header("content-type", "application/json")
+                    .header("api-key", brevoApiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                log.info("Correo {} enviado con éxito vía Brevo HTTPS a {}", tipo, correoDestino);
+            } else {
+                log.warn("Brevo rechazó el envío de correo {} a {} [HTTP {}]: {}", tipo, correoDestino, response.statusCode(), response.body());
+            }
+        } catch (Exception e) {
+            log.warn("No se pudo enviar el correo {} vía Brevo HTTPS a {}: {}", tipo, correoDestino, e.getMessage());
+        }
     }
 
     private String construirHtml2fa(String codigoOtp) {
