@@ -260,12 +260,21 @@ public class PagoServicioServiceImpl implements PagoServicioService {
         } catch (GestoPagoProveedorRechazoException rechazoEx) {
             // Rechazo explícito del proveedor -> FALLIDA + reembolso (movimiento inverso)
             String mensajeAmigable = formatearMensajeRechazoAmigable(rechazoEx.getCodigoProveedor(), rechazoEx.getMessage());
-            TransaccionPago transaccionFallida = pagoTransaccionHelper.reversarTransaccionFallida(
-                    transaccionPendiente.getId(),
-                    numeroCuenta,
-                    rechazoEx.getCodigoProveedor(),
-                    mensajeAmigable
-            );
+            String numAutProveedor = rechazoEx.getNumAutorizacionProveedor();
+            TransaccionPago transaccionFallida = (numAutProveedor != null && !numAutProveedor.isBlank())
+                    ? pagoTransaccionHelper.reversarTransaccionFallida(
+                            transaccionPendiente.getId(),
+                            numeroCuenta,
+                            rechazoEx.getCodigoProveedor(),
+                            mensajeAmigable,
+                            numAutProveedor
+                    )
+                    : pagoTransaccionHelper.reversarTransaccionFallida(
+                            transaccionPendiente.getId(),
+                            numeroCuenta,
+                            rechazoEx.getCodigoProveedor(),
+                            mensajeAmigable
+                    );
 
             ComprobantePagoResponse comprobanteRechazado = transaccionPagoMapper.toComprobanteResponse(
                     transaccionFallida,
@@ -275,7 +284,7 @@ public class PagoServicioServiceImpl implements PagoServicioService {
                     mensajeAmigable
             );
             comprobanteRechazado.setEstado(EstadoTransaccion.FALLIDA);
-            comprobanteRechazado.setNumAutorizacion(null);
+            comprobanteRechazado.setNumAutorizacion(numAutProveedor);
             if (rechazoEx.getCodigoProveedor() != null && rechazoEx.getCodigoProveedor().matches("-?\\d+")) {
                 comprobanteRechazado.setCodigo(Integer.valueOf(rechazoEx.getCodigoProveedor()));
             } else {

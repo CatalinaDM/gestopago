@@ -148,6 +148,16 @@ public class PagoTransaccionHelper {
             String numeroCuenta,
             String codigoRespuesta,
             String mensajeError) {
+        return reversarTransaccionFallida(idTransaccion, numeroCuenta, codigoRespuesta, mensajeError, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public TransaccionPago reversarTransaccionFallida(
+            Integer idTransaccion,
+            String numeroCuenta,
+            String codigoRespuesta,
+            String mensajeError,
+            String numAutorizacion) {
 
         Cuenta cuenta = cuentaRepository.findByNumeroCuentaForUpdate(numeroCuenta)
                 .orElseThrow(() -> new CuentaNoEncontradaException(numeroCuenta));
@@ -169,6 +179,9 @@ public class PagoTransaccionHelper {
 
         transaccion.setCuenta(cuenta);
         transaccion.setEstado(EstadoTransaccion.FALLIDA);
+        if (numAutorizacion != null && !numAutorizacion.isBlank()) {
+            transaccion.setNumAutorizacion(truncar(numAutorizacion, 100));
+        }
         transaccion.setCodigoRespuesta(truncar(codigoRespuesta, 20));
         transaccion.setMensajeRespuesta(truncar(mensajeError, 500));
         transaccion = transaccionPagoRepository.save(transaccion);

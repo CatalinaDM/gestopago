@@ -236,10 +236,15 @@ public class EmailServiceImpl implements EmailService {
                 ? "<span style=\"display: inline-block; padding: 3px 10px; background-color: #FEF2F2; border: 1px solid #FECACA; border-radius: 12px; color: #B91C1C; font-size: 11.5px; font-weight: 700;\">RECHAZADA</span>"
                 : "<span style=\"display: inline-block; padding: 3px 10px; background-color: #ECFDF3; border: 1px solid #BBF7D0; border-radius: 12px; color: #15803D; font-size: 11.5px; font-weight: 700;\">APROBADA</span>";
 
+        String numAutTexto = c.getNumAutorizacion() != null && !c.getNumAutorizacion().isBlank()
+                ? c.getNumAutorizacion()
+                : (esRechazado ? "No generada" : "N/A");
         String autorizacionValor = esRechazado
-                ? "<span style=\"color: #B91C1C; font-weight: 700;\">No generada</span>"
+                ? "<span style=\"color: #B91C1C; font-weight: 700; font-family: 'Courier New', Courier, monospace;\">"
+                  + escapeHtml(numAutTexto)
+                  + "</span>"
                 : "<span style=\"color: #15803D; font-weight: 700; font-family: 'Courier New', Courier, monospace;\">"
-                  + escapeHtml(c.getNumAutorizacion() != null && !c.getNumAutorizacion().isBlank() ? c.getNumAutorizacion() : "N/A")
+                  + escapeHtml(numAutTexto)
                   + "</span>";
 
         StringBuilder filasExtra = new StringBuilder();
